@@ -20,7 +20,7 @@ func TestDecisionLlamaIntegration(t *testing.T) {
 		t.Skip("set LAYA_TEST_GGUF to the Laya GGUF")
 	}
 	dir := t.TempDir()
-	modelDir := filepath.Join(dir, "ggml-org", "Laya-GGUF")
+	modelDir := filepath.Join(dir, "Laya-GGUF")
 	if err := os.MkdirAll(modelDir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -158,5 +158,20 @@ func TestDecisionLlamaIntegration(t *testing.T) {
 	_, err = engine.Decide(context.Background(), DecisionRequest{State: "test", Questions: []DecisionQuestion{{ID: "q", Type: DecisionBoolean, Instructions: "Is this a test?"}}})
 	if err == nil || !strings.Contains(err.Error(), "closed") {
 		t.Fatalf("decision after Close: %v", err)
+	}
+	cfg.ContextSize = 8193
+	if invalid, err := NewLayaDeciderWithConfig(context.Background(), dir, cfg); err == nil {
+		invalid.Close()
+		t.Fatal("accepted context beyond model limit")
+	}
+	cfg.ContextSize = 1024
+	larger, err := NewLayaDeciderWithConfig(context.Background(), dir, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer larger.Close()
+	_, err = larger.Decide(context.Background(), DecisionRequest{State: strings.Repeat("long text ", 300), Questions: []DecisionQuestion{{ID: "q", Type: DecisionBoolean, Instructions: "Is this long?"}}})
+	if err != nil {
+		t.Fatalf("larger context: %v", err)
 	}
 }

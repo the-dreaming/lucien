@@ -19,13 +19,14 @@ import (
 )
 
 type LayaDecider struct {
-	lifecycle sync.RWMutex
-	closed    bool
-	runtime   *llama.Llama
-	name      string
-	threads   int32
-	layers    *int32
-	adaptive  bool
+	lifecycle   sync.RWMutex
+	closed      bool
+	contextSize uint32
+	runtime     *llama.Llama
+	name        string
+	threads     int32
+	layers      *int32
+	adaptive    bool
 }
 
 var _ Decider = (*LayaDecider)(nil)
@@ -58,16 +59,23 @@ func NewLayaDeciderWithConfig(ctx context.Context, directory string, cfg config.
 		runtime.Close()
 		return nil, err
 	}
+	contextSize := cfg.ContextSize
+	if contextSize == 0 {
+		contextSize = 512
+	}
 	err = runtime.WithModel(ctx, schema.LoadModelRequest{Name: name, Layers: layers}, func(_ context.Context, task *llama.Task) error {
 		task.CachedModel().Lock()
 		defer task.CachedModel().Unlock()
-		return validateLayaModel(task.Model())
+		if err := validateLayaModel(task.Model()); err != nil {
+			return err
+		}
+		return validateLayaContextSize(contextSize, task.Model().ContextSize())
 	})
 	if err != nil {
 		runtime.Close()
 		return nil, fmt.Errorf("validate decision model: %w", err)
 	}
-	return &LayaDecider{runtime: runtime, name: name, threads: cfg.Threads, layers: layers, adaptive: cfg.AdaptiveResources}, nil
+	return &LayaDecider{runtime: runtime, name: name, threads: cfg.Threads, layers: layers, adaptive: cfg.AdaptiveResources, contextSize: contextSize}, nil
 }
 
 func (engine *LayaDecider) Close() error {
@@ -113,7 +121,7 @@ func (engine *LayaDecider) Decide(ctx context.Context, request DecisionRequest) 
 	if threads > 0 {
 		threadParam = &threads
 	}
-	contextSize := uint32(512)
+	contextSize := engine.contextSize
 	embeddings := true
 	observation.startInference()
 	defer observation.stopInference()
@@ -129,7 +137,7 @@ func (engine *LayaDecider) Decide(ctx context.Context, request DecisionRequest) 
 			if e := ctx.Err(); e != nil {
 				return e
 			}
-			answer, e := evaluateLayaQuestion(ctx, m, task.Context(), request.State, question)
+			answer, e := evaluateLayaQuestion(ctx, m, task.Context(), request.State, question, contextSize)
 			if e != nil {
 				return fmt.Errorf("decision question %q: %w", question.ID, e)
 			}
@@ -141,6 +149,16 @@ func (engine *LayaDecider) Decide(ctx context.Context, request DecisionRequest) 
 		return DecisionResult{}, err
 	}
 	return result, nil
+}
+
+func validateLayaContextSize(size uint32, modelSize int32) error {
+	if modelSize <= 0 {
+		return errors.New("decision model has no valid context length")
+	}
+	if size > uint32(modelSize) {
+		return fmt.Errorf("decision context size %d exceeds model limit %d", size, modelSize)
+	}
+	return nil
 }
 
 type layaModelMetadata interface {
@@ -279,7 +297,7 @@ func fitLayaHead(tokens *[]llamasys.Token, markers []int, maxHead int, sep, mask
 	return nil
 }
 
-func evaluateLayaQuestion(ctx context.Context, m *llamasys.Model, c *llamasys.Context, state string, q DecisionQuestion) (DecisionAnswer, error) {
+func evaluateLayaQuestion(ctx context.Context, m *llamasys.Model, c *llamasys.Context, state string, q DecisionQuestion, contextSize uint32) (DecisionAnswer, error) {
 	bos, err := layaToken(m, "bos")
 	if err != nil {
 		return DecisionAnswer{}, err
@@ -355,8 +373,8 @@ func evaluateLayaQuestion(ctx context.Context, m *llamasys.Model, c *llamasys.Co
 		return DecisionAnswer{}, err
 	}
 	tokens = append(tokens, sep)
-	if len(tokens) > 512 {
-		return DecisionAnswer{}, errors.New("decision input exceeds 512 token budget")
+	if uint64(len(tokens)) > uint64(contextSize) {
+		return DecisionAnswer{}, fmt.Errorf("decision input exceeds %d token budget", contextSize)
 	}
 	batch, err := llamasys.NewBatch(int32(len(tokens)), 1)
 	if err != nil {

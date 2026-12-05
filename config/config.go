@@ -45,6 +45,7 @@ type Config struct {
 }
 
 type DecisionConfig struct {
+	ContextSize       uint32 `json:"context_size,omitempty"`
 	URI               string `json:"uri"`
 	SHA256            string `json:"sha256,omitempty"`
 	Threads           int32  `json:"threads,omitempty"`

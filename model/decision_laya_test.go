@@ -19,6 +19,20 @@ func (m fakeLayaMetadata) MetaValue(string) (string, error) { return m.kind, m.v
 func (m fakeLayaMetadata) MetaCount() int                   { return len(m.keys) }
 func (m fakeLayaMetadata) MetaKey(i int) (string, error)    { return m.keys[i], m.keyErr }
 
+func TestValidateLayaContextSize(t *testing.T) {
+	for _, tc := range []struct {
+		size      uint32
+		modelSize int32
+		wantError bool
+	}{
+		{512, 8192, false}, {8192, 8192, false}, {8193, 8192, true}, {512, 0, true},
+	} {
+		if err := validateLayaContextSize(tc.size, tc.modelSize); (err != nil) != tc.wantError {
+			t.Errorf("size %d model %d: %v", tc.size, tc.modelSize, err)
+		}
+	}
+}
+
 func TestValidateLayaModel(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
