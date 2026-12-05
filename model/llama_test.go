@@ -20,8 +20,8 @@ func TestLogResourceBudget(t *testing.T) {
 	defer log.SetOutput(previous)
 	layers := int32(4)
 	budget := resources.Budget{Threads: 2, AvailableMemoryPercent: 31, SlotWait: 150 * time.Millisecond, SamplingDuration: 220 * time.Millisecond}
-	logResourceBudget("embedding", "model.gguf", budget, 3, &layers, true)
-	for _, field := range []string{`event=adaptive_resource_budget`, `operation=embedding`, `model="model.gguf"`, `threads=2`, `threads_ceiling=3`, `threads_applied=true`, `available_memory_pct=31`, `gpu_layers_requested=4`, `slot_wait_ms=150`, `sampling_ms=220`} {
+	logResourceBudget(42, "embedding", "model.gguf", budget, 3, &layers, true)
+	for _, field := range []string{`event=adaptive_resource_budget`, `request_id=42`, `operation=embedding`, `model="model.gguf"`, `threads=2`, `threads_ceiling=3`, `threads_applied=true`, `available_memory_pct=31`, `gpu_layers_requested=4`, `slot_wait_ms=150`, `sampling_ms=220`} {
 		if !strings.Contains(output.String(), field) {
 			t.Fatalf("missing %q in %q", field, output.String())
 		}

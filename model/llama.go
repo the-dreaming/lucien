@@ -193,7 +193,7 @@ func prepareModel(ctx context.Context, runtime *llama.Llama, specification model
 			return "", err
 		}
 		defer release()
-		logResourceBudget("load", specification.name, budget, specification.threads, specification.gpuLayers, false)
+		logResourceBudget(0, "load", specification.name, budget, specification.threads, specification.gpuLayers, false)
 	}
 	log.Printf("startup: loading model %s", specification.name)
 	if _, err := runtime.LoadModel(ctx, schema.LoadModelRequest{Name: specification.name, Layers: specification.gpuLayers}); err != nil {
@@ -242,7 +242,9 @@ func verifyModelOrRemove(directory, filename, expectedChecksum string) (string, 
 	return checksum, err
 }
 
-func (engine *Llama) Embed(ctx context.Context, texts []string) ([][]float32, error) {
+func (engine *Llama) Embed(ctx context.Context, texts []string) (_ [][]float32, err error) {
+	observation := newOperationObservation("embedding", engine.embedName, len(texts))
+	defer func() { observation.finish(err) }()
 	if engine.embedName == "" {
 		return nil, errors.New("local embedding model is not configured")
 	}
@@ -255,7 +257,9 @@ func (engine *Llama) Embed(ctx context.Context, texts []string) ([][]float32, er
 		if threads != nil {
 			ceiling = *threads
 		}
+		observation.startAcquisition()
 		budget, release, err := resources.Acquire(ctx, ceiling)
+		observation.finishAcquisition()
 		if err != nil {
 			return nil, err
 		}
@@ -266,7 +270,7 @@ func (engine *Llama) Embed(ctx context.Context, texts []string) ([][]float32, er
 				return nil, err
 			}
 		}
-		logResourceBudget("embedding", engine.embedName, budget, ceiling, engine.embedLayers, true)
+		logResourceBudget(observation.id, "embedding", engine.embedName, budget, ceiling, engine.embedLayers, true)
 	}
 	for index := range texts {
 		texts[index] = truncate(texts[index], maximumEmbedChars)
@@ -275,6 +279,8 @@ func (engine *Llama) Embed(ctx context.Context, texts []string) ([][]float32, er
 	contextSize := uint32(embedContextSize)
 	request := schema.ContextRequest{LoadModelRequest: schema.LoadModelRequest{Name: engine.embedName, Layers: engine.embedLayers}, ContextSize: &contextSize, BatchSize: &contextSize, UBatchSize: &contextSize, Embeddings: &embeddings, Threads: threads}
 	var vectors [][]float32
+	observation.startInference()
+	defer observation.stopInference()
 	for index := range texts {
 		err := engine.runtime.WithContext(ctx, request, func(_ context.Context, task *llama.Task) error {
 			task.CachedModel().Lock()
@@ -370,6 +376,8 @@ func (engine *Llama) Generate(ctx context.Context, prompt string) (string, error
 }
 
 func (engine *Llama) generate(ctx context.Context, prompt string, grammar *outputGrammar) (_ string, err error) {
+	observation := newOperationObservation("generation", engine.chatName, 1)
+	defer func() { observation.finish(err) }()
 	var usage llmusage.Usage
 	defer func() { llmusage.Log("local", llmusage.Request{PromptBytes: len(prompt)}, &usage, err) }()
 	if engine.chatName == "" {
@@ -387,7 +395,9 @@ func (engine *Llama) generate(ctx context.Context, prompt string, grammar *outpu
 		if threads != nil {
 			ceiling = *threads
 		}
+		observation.startAcquisition()
 		budget, release, err := resources.Acquire(ctx, ceiling)
+		observation.finishAcquisition()
 		if err != nil {
 			return "", err
 		}
@@ -398,9 +408,11 @@ func (engine *Llama) generate(ctx context.Context, prompt string, grammar *outpu
 				return "", err
 			}
 		}
-		logResourceBudget("generation", engine.chatName, budget, ceiling, engine.chatLayers, true)
+		logResourceBudget(observation.id, "generation", engine.chatName, budget, ceiling, engine.chatLayers, true)
 	}
 	generatedText := ""
+	observation.startInference()
+	defer observation.stopInference()
 	err = engine.runtime.WithContext(ctx, schema.ContextRequest{
 		LoadModelRequest: schema.LoadModelRequest{Name: engine.chatName, Layers: engine.chatLayers},
 		ContextSize:      &contextSize,
@@ -431,12 +443,12 @@ func (engine *Llama) generate(ctx context.Context, prompt string, grammar *outpu
 	return generatedText, err
 }
 
-func logResourceBudget(operation, name string, budget resources.Budget, ceiling int32, layers *int32, threadsApplied bool) {
+func logResourceBudget(requestID uint64, operation, name string, budget resources.Budget, ceiling int32, layers *int32, threadsApplied bool) {
 	gpuLayers := "auto"
 	if layers != nil {
 		gpuLayers = fmt.Sprint(*layers)
 	}
-	log.Printf("event=adaptive_resource_budget operation=%s model=%q threads=%d threads_ceiling=%d threads_applied=%t available_memory_pct=%d gpu_layers_requested=%s slot_wait_ms=%d sampling_ms=%d", operation, name, budget.Threads, ceiling, threadsApplied, budget.AvailableMemoryPercent, gpuLayers, budget.SlotWait.Milliseconds(), budget.SamplingDuration.Milliseconds())
+	log.Printf("event=adaptive_resource_budget request_id=%d operation=%s model=%q threads=%d threads_ceiling=%d threads_applied=%t available_memory_pct=%d gpu_layers_requested=%s slot_wait_ms=%d sampling_ms=%d", requestID, operation, name, budget.Threads, ceiling, threadsApplied, budget.AvailableMemoryPercent, gpuLayers, budget.SlotWait.Milliseconds(), budget.SamplingDuration.Milliseconds())
 }
 
 func (engine *Llama) adjustModelLayers(ctx context.Context, name string, current **int32, profile generationLayerPolicy) error {
