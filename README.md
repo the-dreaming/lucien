@@ -16,6 +16,18 @@ go test ./...
 
 The script builds the llama.cpp version pinned by go-llama v0.0.11. `LUCIEN_LLAMA_BUILD_DIR` selects the checkout; `LUCIEN_PORTABLE=1` disables machine-specific optimizations, and `BUILD_JOBS` limits build parallelism. Additional toolchains and libraries may be required depending on the platform.
 
+## Versioning
+
+Lucien uses Git tags as Go module versions. To publish a release, open **Actions → Release → Run workflow** on GitHub and select the `main` branch. For the first release, select `explicit` and enter a stable version such as `v0.1.0`. For later releases, select `patch`, `minor`, or `explicit`. The workflow creates an annotated tag for the selected commit on `main` and publishes a GitHub Release with automatically generated notes. It does not run the test suite; validate the commit before publishing.
+
+Consumers can then run:
+
+```sh
+go get github.com/the-dreaming/lucien@v0.1.0
+```
+
+Use Semantic Versioning when choosing releases. The workflow accepts stable `v0.x.y` and `v1.x.y` tags; Go requires a module path ending in `/v2` for version 2 or later. If release creation fails after the tag is pushed, create the release for that existing tag manually. For private repositories, consumers must configure Git authentication and `GOPRIVATE` appropriately. The version-selection helper can be tested with `./scripts/version_test.sh`.
+
 ## Local usage
 
 ```go
