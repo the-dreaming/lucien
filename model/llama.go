@@ -188,11 +188,12 @@ func prepareModel(ctx context.Context, runtime *llama.Llama, specification model
 	}
 	log.Printf("startup: verified model %s", specification.name)
 	if specification.adaptive {
-		_, release, err := resources.Acquire(ctx, specification.threads)
+		budget, release, err := resources.Acquire(ctx, specification.threads)
 		if err != nil {
 			return "", err
 		}
 		defer release()
+		logResourceBudget("load", specification.name, budget, specification.threads, specification.gpuLayers, false)
 	}
 	log.Printf("startup: loading model %s", specification.name)
 	if _, err := runtime.LoadModel(ctx, schema.LoadModelRequest{Name: specification.name, Layers: specification.gpuLayers}); err != nil {
@@ -259,12 +260,13 @@ func (engine *Llama) Embed(ctx context.Context, texts []string) ([][]float32, er
 			return nil, err
 		}
 		defer release()
-		threads = &budget
+		threads = &budget.Threads
 		if engine.embedGPUProfile != nil {
 			if err := engine.adjustModelLayers(ctx, engine.embedName, &engine.embedLayers, engine.embedGPUProfile); err != nil {
 				return nil, err
 			}
 		}
+		logResourceBudget("embedding", engine.embedName, budget, ceiling, engine.embedLayers, true)
 	}
 	for index := range texts {
 		texts[index] = truncate(texts[index], maximumEmbedChars)
@@ -390,12 +392,13 @@ func (engine *Llama) generate(ctx context.Context, prompt string, grammar *outpu
 			return "", err
 		}
 		defer release()
-		threads = &budget
+		threads = &budget.Threads
 		if engine.gpuProfile != nil {
 			if err := engine.adjustModelLayers(ctx, engine.chatName, &engine.chatLayers, engine.gpuProfile); err != nil {
 				return "", err
 			}
 		}
+		logResourceBudget("generation", engine.chatName, budget, ceiling, engine.chatLayers, true)
 	}
 	generatedText := ""
 	err = engine.runtime.WithContext(ctx, schema.ContextRequest{
@@ -426,6 +429,14 @@ func (engine *Llama) generate(ctx context.Context, prompt string, grammar *outpu
 		return err
 	})
 	return generatedText, err
+}
+
+func logResourceBudget(operation, name string, budget resources.Budget, ceiling int32, layers *int32, threadsApplied bool) {
+	gpuLayers := "auto"
+	if layers != nil {
+		gpuLayers = fmt.Sprint(*layers)
+	}
+	log.Printf("event=adaptive_resource_budget operation=%s model=%q threads=%d threads_ceiling=%d threads_applied=%t available_memory_pct=%d gpu_layers_requested=%s slot_wait_ms=%d sampling_ms=%d", operation, name, budget.Threads, ceiling, threadsApplied, budget.AvailableMemoryPercent, gpuLayers, budget.SlotWait.Milliseconds(), budget.SamplingDuration.Milliseconds())
 }
 
 func (engine *Llama) adjustModelLayers(ctx context.Context, name string, current **int32, profile generationLayerPolicy) error {

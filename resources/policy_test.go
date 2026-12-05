@@ -41,9 +41,9 @@ func TestGenerationWaitsForStableMemoryRecovery(t *testing.T) {
 		}
 		return nil
 	}
-	threads, err := generationThreads(t.Context(), 2, 8, sample, sleep)
-	if err != nil || threads != 2 || waits != 5 {
-		t.Fatalf("threads = %d, waits = %d, error = %v", threads, waits, err)
+	budget, err := generationThreads(t.Context(), 2, 8, sample, sleep)
+	if err != nil || budget.threads != 2 || budget.availableMemoryPercent != 8 || waits != 5 {
+		t.Fatalf("budget = %+v, waits = %d, error = %v", budget, waits, err)
 	}
 }
 

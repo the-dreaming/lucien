@@ -53,6 +53,8 @@ The consuming application configures `config.GenerationConfig` and `config.Embed
 
 Adaptive model loads and inference calls share one process-wide slot, including across separate local runtimes. Before each load or inference, Lucien samples CPU and memory, waits when available host memory falls below 5%, and uses `Threads` as a ceiling for inference. GPU offload may be reduced or restored between inference requests where compatible telemetry is available; otherwise automatic offload remains conservative. Waiting respects context cancellation. A batch of embedding texts occupies the slot until the entire batch completes.
 
+The policy emits `event=adaptive_resource_budget` log records for adaptive loads and inference. They include the operation, model name, thread budget and ceiling, available host memory percentage (`-1` when unavailable), requested GPU layers, slot wait time, and sampling time. `threads_applied=false` for model loads: the thread budget is only applied to inference contexts. GPU layers are the requested offload, not a measurement of actual GPU usage. The values are selected before inference and are not updated during a long-running request.
+
 This is a best-effort policy, **not a hard memory or CPU limit**: non-adaptive calls, other processes, and models already loaded in memory are not governed by the slot. It cannot control the memory, CPU or GPU used by external Codex or Claude processes or their remote providers. See `resources` for platform-specific details.
 
 ## Agents

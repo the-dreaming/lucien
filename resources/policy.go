@@ -20,21 +20,27 @@ type hostSample struct {
 	availableMemoryPercent int
 }
 
-func GenerationThreads(ctx context.Context, ceiling int32) (int32, error) {
-	return generationThreads(ctx, ceiling, runtime.GOMAXPROCS(0), sampleHost, wait)
+type hostBudget struct {
+	threads                int32
+	availableMemoryPercent int
 }
 
-func generationThreads(ctx context.Context, ceiling int32, cores int, sample func(context.Context) hostSample, sleep func(context.Context, time.Duration) error) (int32, error) {
+func GenerationThreads(ctx context.Context, ceiling int32) (int32, error) {
+	budget, err := generationThreads(ctx, ceiling, runtime.GOMAXPROCS(0), sampleHost, wait)
+	return budget.threads, err
+}
+
+func generationThreads(ctx context.Context, ceiling int32, cores int, sample func(context.Context) hostSample, sleep func(context.Context, time.Duration) error) (hostBudget, error) {
 	consecutiveRecoveryReadings := 0
 	waiting := false
 	for {
 		before := sample(ctx)
 		if err := sleep(ctx, 200*time.Millisecond); err != nil {
-			return 0, err
+			return hostBudget{}, err
 		}
 		after := sample(ctx)
 		if err := ctx.Err(); err != nil {
-			return 0, err
+			return hostBudget{}, err
 		}
 		availablePercent := after.availableMemoryPercent
 		if !waiting && availablePercent >= 0 && availablePercent < minimumAvailableMemoryPercent {
@@ -42,23 +48,23 @@ func generationThreads(ctx context.Context, ceiling int32, cores int, sample fun
 			log.Printf("local inference: waiting for host memory headroom available_pct=%d", availablePercent)
 		}
 		if !waiting {
-			return threadBudget(before, after, ceiling, cores), nil
+			return hostBudget{threadBudget(before, after, ceiling, cores), availablePercent}, nil
 		}
 		if availablePercent >= recoveredAvailableMemoryPercent {
 			consecutiveRecoveryReadings++
 			if consecutiveRecoveryReadings == requiredMemoryRecoveryReadings {
 				log.Printf("local inference: resumed after memory pressure available_pct=%d", availablePercent)
-				return threadBudget(before, after, ceiling, cores), nil
+				return hostBudget{threadBudget(before, after, ceiling, cores), availablePercent}, nil
 			}
 		} else {
 			consecutiveRecoveryReadings = 0
 		}
 		if availablePercent < 0 {
 			log.Print("local inference: memory telemetry unavailable; resuming with one CPU thread")
-			return 1, nil
+			return hostBudget{1, unknownMetric}, nil
 		}
 		if err := sleep(ctx, 2*time.Second); err != nil {
-			return 0, err
+			return hostBudget{}, err
 		}
 	}
 }
