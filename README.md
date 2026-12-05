@@ -1,2 +1,60 @@
-# Agent Template
-Template with coding guidelines for agents
+# Lucien
+
+A Go library for generation using llama.cpp or the Codex and Claude Code CLIs, local embeddings, and adaptive resource management.
+
+**Reference:** Lucien is the head librarian of the Dreaming and the most loyal advisor to Morpheus. He manages the vast collection in the Library (LLM) containing every book ever dreamed or imagined, including works never written in the waking world.
+
+## Build
+
+Requires Go 1.25.5+, Git, Make, CMake, a C/C++ compiler, and pkg-config. The native llama.cpp library must also be available **to consuming projects**, including when running `go test ./...`:
+
+```sh
+./scripts/build-native.sh
+# Run the PKG_CONFIG_PATH export printed by the script in this session.
+go test ./...
+```
+
+The script builds the llama.cpp version pinned by go-llama v0.0.11. `LUCIEN_LLAMA_BUILD_DIR` selects the checkout; `LUCIEN_PORTABLE=1` disables machine-specific optimizations, and `BUILD_JOBS` limits build parallelism. Additional toolchains and libraries may be required depending on the platform.
+
+## Local usage
+
+```go
+cfg := config.Default()
+generation := config.DefaultGenerationConfig()
+generation.AdaptiveResources = true
+cfg.Generation = &generation
+
+engine, err := lucien.NewLocal(ctx, modelDirectory, cfg)
+if err != nil { return err }
+defer engine.Close()
+
+generator, err := lucien.NewGenerator("local", "", "", "", engine)
+if err != nil { return err }
+answer, err := generator.Generate(ctx, prompt)
+```
+
+Imports: `github.com/the-dreaming/lucien` and `github.com/the-dreaming/lucien/config`. `NewLocal` loads both models. To load only one, use `model.NewGenerationLlamaWithConfig(ctx, directory, generation)` or `model.NewEmbeddingLlamaWithConfig(ctx, directory, embedding)`. The caller must close each runtime. The default models are large; GGUF files can be configured using `hf://` or `https://` URIs and SHA-256 checksums. The caller may set `Embedding.QueryInstruction` for query-specific instructions; the default is empty. `engine.Embed` and `engine.EmbedQuery` provide embeddings; `engine.WithOutputGrammar` restricts local output using a regular expression.
+
+## Resource configuration
+
+The consuming application configures `config.GenerationConfig` and `config.EmbeddingConfig` and manages its own setup and persistence. Set `AdaptiveResources` on each model that should use the policy; it is disabled by default. For both model types, `Threads` is a CPU thread limit (zero delegates to the runtime in static mode); `GPULayers` is `nil` or `-1` for automatic offload, `0` for CPU-only, or a positive layer count. `MicroBatchSize` controls the generation microbatch (zero uses the default, maximum 2048).
+
+Adaptive model loads and inference calls share one process-wide slot, including across separate local runtimes. Before each load or inference, Lucien samples CPU and memory, waits when available host memory falls below 5%, and uses `Threads` as a ceiling for inference. GPU offload may be reduced or restored between inference requests where compatible telemetry is available; otherwise automatic offload remains conservative. Waiting respects context cancellation. A batch of embedding texts occupies the slot until the entire batch completes.
+
+This is a best-effort policy, **not a hard memory or CPU limit**: non-adaptive calls, other processes, and models already loaded in memory are not governed by the slot. It cannot control the memory, CPU or GPU used by external Codex or Claude processes or their remote providers. See `resources` for platform-specific details.
+
+## Agents
+
+`lucien.NewGenerator("codex", directory, schemaName, schema, nil)` or `"claude"` explicitly selects an installed and authenticated CLI. The directory must exist. To request structured output, supply a JSON Schema; Codex also requires a simple filename for `schemaName`. Pass empty strings for both to generate free-form text. The consumer supplies task instructions as part of the prompt. The CLI adapters run non-interactively with tools disabled and impose output and time limits. Remote model selection is delegated to the CLI; there is no automatic selection or fallback between providers. `model.Generator` allows another implementation to be injected.
+
+## Local test CLI
+
+After building the native dependencies and setting `PKG_CONFIG_PATH` as described above:
+
+```sh
+go build -o lucien ./cmd/lucien
+./lucien chat "Explain what a language model is."
+./lucien embed "A sentence to embed."
+```
+
+`chat` prints the response; `embed` prints a JSON array of numbers. The first run downloads the default models to the user cache (the generation model is approximately 4.28 GB). Each command loads only the model it needs. Use `./lucien chat -h` or `./lucien embed -h` to see options for changing the model URIs, checksums, cache directory, pooling, query instruction, and adaptive resources. Enable the latter for either command with `--adaptative` (`--adaptive` is also accepted). A custom URI has no pinned checksum unless one is provided. The CLI is a one-shot local smoke-test tool, not a persistent interactive chat session.
