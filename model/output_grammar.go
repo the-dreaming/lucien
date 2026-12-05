@@ -8,8 +8,8 @@ import (
 	"sort"
 	"unicode/utf8"
 
-	llama "github.com/mutablelogic/go-llama/pkg/llamacpp"
-	llamasys "github.com/mutablelogic/go-llama/sys/llamacpp"
+	llama "github.com/the-dreaming/go-llama/pkg/llamacpp"
+	llamasys "github.com/the-dreaming/go-llama/sys/llamacpp"
 )
 
 // A flat response schema can be expressed as a regular language over token bytes.

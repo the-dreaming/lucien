@@ -11,6 +11,8 @@ import (
 
 type Generator = model.Generator
 
+type Decider = model.Decider
+
 func NewGenerator(backend, directory, schemaName, schema string, local *model.Llama) (Generator, error) {
 	if backend == "local" {
 		if local == nil {

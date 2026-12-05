@@ -22,6 +22,8 @@ const (
 	DefaultGenerationModel   = "qwen3:4b-instruct-2507-q8_0"
 	DefaultGenerationURI     = "hf://ggml-org/Qwen3-4B-Instruct-2507-Q8_0-GGUF/qwen3-4b-instruct-2507-q8_0.gguf"
 	DefaultGenerationSHA256  = "ae916ede1c010a26955ee8ae2e908bf8815a3f135ec860439ab924701c69d5f1"
+	DefaultDecisionURI       = "hf://ggml-org/Laya-GGUF/Laya-Q8_0.gguf"
+	DefaultDecisionSHA256    = "ac6a51fd7a7907bc9dd61e85f7e6b989f57a635e2232a8f0345f5c51ca6cb3ea"
 )
 
 var ErrNotConfigured = errors.New("configuration file does not exist")
@@ -40,6 +42,31 @@ type Config struct {
 	Version    int               `json:"version"`
 	Embedding  EmbeddingConfig   `json:"embedding"`
 	Generation *GenerationConfig `json:"generation,omitempty"`
+}
+
+type DecisionConfig struct {
+	URI               string `json:"uri"`
+	SHA256            string `json:"sha256,omitempty"`
+	Threads           int32  `json:"threads,omitempty"`
+	GPULayers         *int32 `json:"gpu_layers,omitempty"`
+	AdaptiveResources bool   `json:"adaptive_resources,omitempty"`
+}
+
+func DefaultDecisionConfig() DecisionConfig {
+	return DecisionConfig{URI: DefaultDecisionURI, SHA256: DefaultDecisionSHA256}
+}
+
+func (config DecisionConfig) Validate() error {
+	if err := validateGGUF(config.URI, config.SHA256); err != nil {
+		return fmt.Errorf("local decision model: %w", err)
+	}
+	if config.Threads < 0 {
+		return errors.New("local decision threads must be nonnegative")
+	}
+	if config.GPULayers != nil && *config.GPULayers < -1 {
+		return errors.New("local decision gpu_layers must be -1 or greater")
+	}
+	return nil
 }
 
 type GenerationConfig struct {

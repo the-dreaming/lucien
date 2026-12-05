@@ -14,7 +14,7 @@ Requires Go 1.25.5+, Git, Make, CMake, a C/C++ compiler, and pkg-config. The nat
 go test ./...
 ```
 
-The script builds the llama.cpp version pinned by go-llama v0.0.11. `LUCIEN_LLAMA_BUILD_DIR` selects the checkout; `LUCIEN_PORTABLE=1` disables machine-specific optimizations, and `BUILD_JOBS` limits build parallelism. Additional toolchains and libraries may be required depending on the platform.
+The script builds the Lucien go-llama fork v0.1.0 and its pinned llama.cpp revision (b12910). `LUCIEN_LLAMA_BUILD_DIR` selects the checkout; `LUCIEN_PORTABLE=1` disables machine-specific optimizations, and `BUILD_JOBS` limits build parallelism. Additional toolchains and libraries may be required depending on the platform.
 
 ## Versioning
 
@@ -46,6 +46,41 @@ answer, err := generator.Generate(ctx, prompt)
 ```
 
 Imports: `github.com/the-dreaming/lucien` and `github.com/the-dreaming/lucien/config`. `NewLocal` loads both models. To load only one, use `model.NewGenerationLlamaWithConfig(ctx, directory, generation)` or `model.NewEmbeddingLlamaWithConfig(ctx, directory, embedding)`. The caller must close each runtime. The default models are large; GGUF files can be configured using `hf://` or `https://` URIs and SHA-256 checksums. The caller may set `Embedding.QueryInstruction` for query-specific instructions; the default is empty. `engine.Embed` and `engine.EmbedQuery` provide embeddings; `engine.WithOutputGrammar` restricts local output using a regular expression.
+
+### Changing local models
+
+Changing a URI does not guarantee compatibility. Use a GGUF whose architecture is supported by the bundled `llama.cpp` and that is suitable for the intended task; verify its requirements and test it with your application.
+
+For **embeddings**, check the model's vector dimension, pooling, normalization and input format. Models may require different instructions for queries and documents: `QueryInstruction` applies to `EmbedQuery`, not `Embed`. Make sure document inputs meet the model's requirements too. A vector store must use the correct dimension, but matching dimensions alone does not make vectors from different models comparable. When changing embedding models, normally regenerate and reindex all document embeddings before using the new model for queries. The local embedding context is configured for 512 tokens.
+
+For **chat**, use a compatible text-generation model with a chat template that Lucien can apply to a user message; models without one or with an unsupported template return an error. The local generation context is configured for 32,768 tokens, subject to model and runtime constraints. Models also differ in instruction-following, supported languages and output quality, so a successful load does not guarantee equivalent behavior. Validate the replacement and its resource requirements for your use case.
+
+## Local decisions
+
+```go
+cfg := config.DefaultDecisionConfig()
+engine, err := model.NewLayaDeciderWithConfig(ctx, modelDirectory, cfg)
+if err != nil { return err }
+defer engine.Close()
+
+result, err := engine.Decide(ctx, model.DecisionRequest{
+    State: "I was charged twice for my invoice.",
+    Questions: []model.DecisionQuestion{{
+        ID: "department", Type: model.DecisionChoice,
+        Instructions: "Which department should handle this?",
+        Options: []model.DecisionOption{
+            {Key: "billing", Description: "invoices and refunds"},
+            {Key: "technical", Description: "bugs and crashes"},
+        },
+    }},
+})
+```
+
+Import `github.com/the-dreaming/lucien/model`. The default is the English Laya Q8_0 GGUF; the caller owns and closes the runtime. Each question is evaluated separately. Supported types are `DecisionChoice`, `DecisionScore` (2–10 ordered options), and `DecisionBoolean` (no options). `Probabilities` follows option order; for boolean questions it is `[false, true]`. `Choice` is the most probable key, and score questions also return the expected zero-based level in `Score`. These are model probabilities, not guarantees of correctness or calibrated error rates; validate and calibrate on your own data. No abstention or review policy is provided.
+
+The `Decider` interface is model-independent. `LayaDecider` is an adapter specifically for compatible Laya GGUF models; other decision models require their own adapters. Laya inputs exceeding 48 tokens per option or 512 tokens in total are rejected; the adapter applies the Laya head token budget to the question and options. The implementation currently supports only GGUFs with `modern-bert.decision.type=laya` and the expected Laya prompt format; models containing score bias metadata are rejected during construction. Output dimensions are checked on inference. Adaptive resource control serializes requests and selects inference threads; decision GPU offload remains fixed after load. `Close` waits for in-flight decisions and is safe to call more than once; it does not cancel those decisions. Cancellation is checked between steps but does not interrupt a native encode already in progress.
+
+To run the opt-in real-model integration test, download the default GGUF and set `LAYA_TEST_GGUF` to its path before running `go test -run TestDecisionLlamaIntegration ./model`. The test copies the model into a temporary cache and verifies its pinned checksum.
 
 ## Resource configuration
 

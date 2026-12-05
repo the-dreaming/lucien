@@ -11,10 +11,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	llama "github.com/mutablelogic/go-llama/pkg/llamacpp"
-	"github.com/mutablelogic/go-llama/pkg/llamacpp/schema"
-	"github.com/mutablelogic/go-llama/pkg/llamacpp/store"
-	llamasys "github.com/mutablelogic/go-llama/sys/llamacpp"
+	llama "github.com/the-dreaming/go-llama/pkg/llamacpp"
+	"github.com/the-dreaming/go-llama/pkg/llamacpp/schema"
+	"github.com/the-dreaming/go-llama/pkg/llamacpp/store"
+	llamasys "github.com/the-dreaming/go-llama/sys/llamacpp"
 
 	appconfig "github.com/the-dreaming/lucien/config"
 	"github.com/the-dreaming/lucien/internal/llmusage"
