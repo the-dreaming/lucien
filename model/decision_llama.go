@@ -12,9 +12,9 @@ import (
 
 	llama "github.com/the-dreaming/go-llama/pkg/llamacpp"
 	"github.com/the-dreaming/go-llama/pkg/llamacpp/schema"
-	"github.com/the-dreaming/go-llama/pkg/llamacpp/store"
 	llamasys "github.com/the-dreaming/go-llama/sys/llamacpp"
 	"github.com/the-dreaming/lucien/config"
+	"github.com/the-dreaming/lucien/internal/modelcache"
 	"github.com/the-dreaming/lucien/resources"
 )
 
@@ -38,14 +38,11 @@ func NewLayaDeciderWithConfig(ctx context.Context, directory string, cfg config.
 	if err := os.MkdirAll(directory, 0700); err != nil {
 		return nil, err
 	}
-	client, err := store.NewClient()
-	if err != nil {
-		return nil, err
-	}
-	name, err := client.GetDestPath(cfg.URI)
+	source, err := modelcache.Resolve(cfg.URI)
 	if err != nil {
 		return nil, fmt.Errorf("resolve decision model path: %w", err)
 	}
+	name := source.Name
 	runtime, err := llama.New(directory)
 	if err != nil {
 		return nil, err

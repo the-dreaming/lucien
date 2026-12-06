@@ -13,11 +13,11 @@ import (
 
 	llama "github.com/the-dreaming/go-llama/pkg/llamacpp"
 	"github.com/the-dreaming/go-llama/pkg/llamacpp/schema"
-	"github.com/the-dreaming/go-llama/pkg/llamacpp/store"
 	llamasys "github.com/the-dreaming/go-llama/sys/llamacpp"
 
 	appconfig "github.com/the-dreaming/lucien/config"
 	"github.com/the-dreaming/lucien/internal/llmusage"
+	"github.com/the-dreaming/lucien/internal/modelcache"
 	"github.com/the-dreaming/lucien/internal/reasoning"
 	"github.com/the-dreaming/lucien/resources"
 )
@@ -138,14 +138,12 @@ func newLlama(ctx context.Context, directory string, embedConfig *appconfig.Embe
 		specifications = append(specifications, modelSpecification{name: engine.embedName, url: embedConfig.URI, sha256: embedConfig.SHA256, gpuLayers: engine.embedLayers, adaptive: embedConfig.AdaptiveResources, threads: embedConfig.Threads})
 	}
 	if generation != nil {
-		client, err := store.NewClient()
-		if err == nil {
-			engine.chatName, err = client.GetDestPath(generation.URI)
-		}
+		source, err := modelcache.Resolve(generation.URI)
 		if err != nil {
 			runtime.Close()
 			return nil, fmt.Errorf("resolve local generation model path: %w", err)
 		}
+		engine.chatName = source.Name
 		if generation.Threads > 0 {
 			threads := generation.Threads
 			engine.chatThreads = &threads
@@ -213,23 +211,16 @@ func cachedModelChecksum(ctx context.Context, runtime *llama.Llama, specificatio
 
 func downloadModel(ctx context.Context, runtime *llama.Llama, specification modelSpecification) (string, error) {
 	log.Printf("startup: downloading model %s", specification.name)
-	lastPercentage := -1
-	modelFile, err := runtime.PullModel(ctx, schema.PullModelRequest{URL: specification.url}, func(_ string, downloaded, total uint64) error {
-		if total > 0 {
-			percentage := int(downloaded * 100 / total)
-			if percentage > lastPercentage {
-				lastPercentage = percentage
-				log.Printf("startup: download %s: %d%%", specification.name, percentage)
-			}
-		}
-		return nil
-	})
+	source, err := modelcache.Resolve(specification.url)
+	if err != nil {
+		return "", fmt.Errorf("resolve %s: %w", specification.name, err)
+	}
+	if source.Name != specification.name && filepath.Base(source.Name) != specification.name {
+		return "", fmt.Errorf("download %s: resolved cache path %q does not match", specification.name, source.Name)
+	}
+	checksum, err := modelcache.Download(ctx, nil, runtime.Store.Path(), source, specification.sha256)
 	if err != nil {
 		return "", fmt.Errorf("download %s: %w", specification.name, err)
-	}
-	checksum, err := verifyModelOrRemove(runtime.Store.Path(), modelFile.Path, specification.sha256)
-	if err != nil {
-		return "", fmt.Errorf("verify %s: %w", specification.name, err)
 	}
 	return checksum, nil
 }
