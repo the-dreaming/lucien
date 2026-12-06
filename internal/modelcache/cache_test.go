@@ -13,9 +13,9 @@ import (
 
 func TestResolve(t *testing.T) {
 	for _, tc := range []struct{ uri, url, name string }{
-		{"hf://Qwen/model/file.gguf", "https://huggingface.co/Qwen/model/resolve/main/file.gguf?download=true", "model/file.gguf"},
-		{"hf://Qwen/model@revision/sub/file.gguf", "https://huggingface.co/Qwen/model/resolve/revision/sub/file.gguf?download=true", "model/file.gguf"},
-		{"https://huggingface.co/Qwen/model/blob/main/file.gguf", "https://huggingface.co/Qwen/model/resolve/main/file.gguf?download=true", "model/file.gguf"},
+		{"hf://Qwen/model/file.gguf", "https://huggingface.co/Qwen/model/resolve/main/file.gguf?download=true", filepath.Join("model", "file.gguf")},
+		{"hf://Qwen/model@revision/sub/file.gguf", "https://huggingface.co/Qwen/model/resolve/revision/sub/file.gguf?download=true", filepath.Join("model", "file.gguf")},
+		{"https://huggingface.co/Qwen/model/blob/main/file.gguf", "https://huggingface.co/Qwen/model/resolve/main/file.gguf?download=true", filepath.Join("model", "file.gguf")},
 		{"https://example.com/file.gguf?token=x", "https://example.com/file.gguf?token=x", "file.gguf"},
 	} {
 		got, err := Resolve(tc.uri)
@@ -36,14 +36,14 @@ func TestDownloadAndVerify(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(content) }))
 	defer server.Close()
 	root := t.TempDir()
-	source := Source{URL: server.URL, Name: "repo/model.gguf"}
+	source := Source{URL: server.URL, Name: filepath.Join("repo", "model.gguf")}
 	var downloaded, total int64
 	got, err := Download(context.Background(), server.Client(), root, source, sum, func(n, size int64) { downloaded, total = n, size })
-	if downloaded != int64(len(content)) || total != int64(len(content)) {
-		t.Fatalf("progress=%d/%d", downloaded, total)
-	}
 	if err != nil || got != sum {
 		t.Fatalf("download: %s, %v", got, err)
+	}
+	if downloaded != int64(len(content)) || total != int64(len(content)) {
+		t.Fatalf("progress=%d/%d", downloaded, total)
 	}
 	filename := filepath.Join(root, source.Name)
 	if _, err := Download(context.Background(), server.Client(), root, source, "invalid", nil); err == nil {
@@ -61,7 +61,7 @@ func TestDownloadAndVerify(t *testing.T) {
 	if _, err := Download(ctx, server.Client(), root, source, sum, nil); err == nil {
 		t.Fatal("ignored cancellation")
 	}
-	if _, err := Download(context.Background(), server.Client(), root, Source{URL: server.URL, Name: "../escape"}, sum, nil); err == nil {
+	if _, err := Download(context.Background(), server.Client(), root, Source{URL: server.URL, Name: filepath.Join("..", "escape")}, sum, nil); err == nil {
 		t.Fatal("accepted cache traversal")
 	}
 }
