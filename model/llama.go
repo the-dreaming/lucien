@@ -18,6 +18,7 @@ import (
 
 	appconfig "github.com/the-dreaming/lucien/config"
 	"github.com/the-dreaming/lucien/internal/llmusage"
+	"github.com/the-dreaming/lucien/internal/reasoning"
 	"github.com/the-dreaming/lucien/resources"
 )
 
@@ -436,7 +437,7 @@ func (engine *Llama) generate(ctx context.Context, prompt string, grammar *outpu
 			generatedText, err = grammar.generate(ctx, task, len(tokens), &usage.Output)
 		} else {
 			generatedText, err = sampleResponse(ctx, task, tokens, &usage.Output)
-			generatedText = llama.ParseReasoning(generatedText).Content
+			generatedText = reasoning.Content(generatedText)
 		}
 		return err
 	})

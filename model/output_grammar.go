@@ -18,6 +18,11 @@ type outputGrammar struct {
 	program *syntax.Prog
 }
 
+type grammarCursor struct {
+	states   []uint32
+	previous rune
+}
+
 type constrainedGenerator struct {
 	engine  *Llama
 	grammar outputGrammar
@@ -63,25 +68,62 @@ func (grammar outputGrammar) closure(states []uint32) []uint32 {
 	return result
 }
 
-func (grammar outputGrammar) advance(states []uint32, piece string) []uint32 {
+func (grammar outputGrammar) boundary(states []uint32, before, after rune) []uint32 {
+	var result []uint32
+	seen := make(map[uint32]bool)
+	pending := append([]uint32(nil), states...)
+	context := syntax.EmptyOpContext(before, after)
+	for len(pending) > 0 {
+		state := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		if seen[state] {
+			continue
+		}
+		seen[state] = true
+		instruction := grammar.program.Inst[state]
+		switch instruction.Op {
+		case syntax.InstAlt, syntax.InstAltMatch:
+			pending = append(pending, instruction.Out, instruction.Arg)
+		case syntax.InstCapture, syntax.InstNop:
+			pending = append(pending, instruction.Out)
+		case syntax.InstEmptyWidth:
+			required := syntax.EmptyOp(instruction.Arg)
+			if context&required == required {
+				pending = append(pending, instruction.Out)
+			}
+		case syntax.InstFail:
+		default:
+			result = append(result, state)
+		}
+	}
+	return result
+}
+
+func (grammar outputGrammar) start() grammarCursor {
+	return grammarCursor{states: grammar.closure([]uint32{uint32(grammar.program.Start)}), previous: -1}
+}
+
+func (grammar outputGrammar) advance(cursor grammarCursor, piece string) grammarCursor {
 	for index := 0; index < len(piece); index++ {
+		current := rune(piece[index])
 		var next []uint32
-		for _, state := range states {
+		for _, state := range grammar.boundary(cursor.states, cursor.previous, current) {
 			instruction := grammar.program.Inst[state]
 			if instruction.Op >= syntax.InstRune && instruction.Op <= syntax.InstRuneAnyNotNL && instruction.MatchRune(rune(piece[index])) {
 				next = append(next, instruction.Out)
 			}
 		}
-		states = grammar.closure(next)
-		if len(states) == 0 {
+		cursor.states = grammar.closure(next)
+		cursor.previous = current
+		if len(cursor.states) == 0 {
 			break
 		}
 	}
-	return states
+	return cursor
 }
 
-func (grammar outputGrammar) complete(states []uint32) bool {
-	for _, state := range states {
+func (grammar outputGrammar) complete(cursor grammarCursor) bool {
+	for _, state := range grammar.boundary(cursor.states, cursor.previous, -1) {
 		if grammar.program.Inst[state].Op == syntax.InstMatch {
 			return true
 		}
@@ -89,10 +131,10 @@ func (grammar outputGrammar) complete(states []uint32) bool {
 	return false
 }
 
-func (grammar outputGrammar) sample(ctx context.Context, task *llama.Task, states []uint32, pieces map[llamasys.Token]string) (llamasys.Token, string, []uint32, error) {
+func (grammar outputGrammar) sample(ctx context.Context, task *llama.Task, states grammarCursor, pieces map[llamasys.Token]string) (llamasys.Token, string, grammarCursor, error) {
 	logits, err := task.Context().GetLogits(-1)
 	if err != nil {
-		return 0, "", nil, err
+		return 0, "", grammarCursor{}, err
 	}
 
 	best := 0
@@ -101,10 +143,10 @@ func (grammar outputGrammar) sample(ctx context.Context, task *llama.Task, state
 			best = index
 		}
 	}
-	try := func(index int) (string, []uint32) {
+	try := func(index int) (string, grammarCursor) {
 		token := llamasys.Token(index)
 		if task.Model().IsEOG(token) || math.IsInf(float64(logits[index]), -1) {
-			return "", nil
+			return "", grammarCursor{}
 		}
 		piece, cached := pieces[token]
 		if !cached {
@@ -112,11 +154,11 @@ func (grammar outputGrammar) sample(ctx context.Context, task *llama.Task, state
 			pieces[token] = piece
 		}
 		if piece == "" {
-			return "", nil
+			return "", grammarCursor{}
 		}
 		return piece, grammar.advance(states, piece)
 	}
-	if piece, next := try(best); len(next) > 0 {
+	if piece, next := try(best); len(next.states) > 0 {
 		return llamasys.Token(best), piece, next, nil
 	}
 	order := make([]int, len(logits))
@@ -126,19 +168,22 @@ func (grammar outputGrammar) sample(ctx context.Context, task *llama.Task, state
 	sort.Slice(order, func(i, j int) bool { return logits[order[i]] > logits[order[j]] })
 	for _, index := range order {
 		if err := ctx.Err(); err != nil {
-			return 0, "", nil, err
+			return 0, "", grammarCursor{}, err
 		}
-		if piece, next := try(index); len(next) > 0 {
+		if piece, next := try(index); len(next.states) > 0 {
 			return llamasys.Token(index), piece, next, nil
 		}
 	}
-	return 0, "", nil, fmt.Errorf("no token matches the output grammar")
+	return 0, "", grammarCursor{}, fmt.Errorf("no token matches the output grammar")
 }
 
 func (grammar outputGrammar) generate(ctx context.Context, task *llama.Task, promptTokens int, outputTokens *int64) (string, error) {
-	states := grammar.closure([]uint32{uint32(grammar.program.Start)})
+	states := grammar.start()
 	pieces := make(map[llamasys.Token]string)
 	var output []byte
+	if grammar.complete(states) {
+		return "", nil
+	}
 	for index := 0; index < chatOutputTokens; index++ {
 		if err := ctx.Err(); err != nil {
 			return "", err
