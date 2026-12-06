@@ -7,6 +7,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -101,6 +102,57 @@ func TestDefaultGenerationIntegration(t *testing.T) {
 		if _, err := engine.Generate(context.Background(), "test"); err == nil {
 			t.Fatal("generation after Close succeeded")
 		}
+	}
+}
+
+func TestDefaultEmbeddingLifecycle(t *testing.T) {
+	cache := os.Getenv("LUCIEN_TEST_CACHE")
+	if cache == "" {
+		t.Skip("set LUCIEN_TEST_CACHE to the populated default model cache")
+	}
+	cfg := config.DefaultEmbeddingConfig()
+	zero := int32(0)
+	cfg.GPULayers, cfg.Threads, cfg.AdaptiveResources = &zero, 1, false
+	first, err := NewEmbeddingLlamaWithConfig(context.Background(), cache, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	second, err := NewEmbeddingLlamaWithConfig(context.Background(), cache, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			vectors, err := first.Embed(context.Background(), []string{"Concurrent embedding lifecycle validation."})
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if len(vectors) != 1 || len(vectors[0]) != 1024 {
+				t.Error("unexpected dimensions")
+			}
+		}()
+	}
+	wg.Wait()
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.Embed(context.Background(), []string{"closed"}); err == nil {
+		t.Fatal("embedding after Close succeeded")
+	}
+	if err := second.ValidateEmbedding(context.Background()); err != nil {
+		t.Fatalf("closing first engine invalidated second engine: %v", err)
+	}
+	if err := second.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.Close(); err != nil {
+		t.Fatal(err)
 	}
 }
 

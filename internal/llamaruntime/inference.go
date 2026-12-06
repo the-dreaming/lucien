@@ -72,6 +72,9 @@ func (b *Batch) Close() error {
 	return llama.BatchFree(b.handle)
 }
 func (b *Batch) Encode(c *Context) error {
+	if b.closed {
+		return errors.New("batch is closed")
+	}
 	if err := c.request.Err(); err != nil {
 		return err
 	}
@@ -79,6 +82,9 @@ func (b *Batch) Encode(c *Context) error {
 	return c.status("encode", status, err)
 }
 func (b *Batch) Decode(c *Context) error {
+	if b.closed {
+		return errors.New("batch is closed")
+	}
 	if err := c.request.Err(); err != nil {
 		return err
 	}
