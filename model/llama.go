@@ -32,6 +32,8 @@ type generationLayerPolicy interface {
 }
 
 type Llama struct {
+	operation         chan struct{}
+	closed            bool
 	runtime           *native.Runtime
 	chatName          string
 	chatSHA256        string
@@ -116,7 +118,8 @@ func newLlama(ctx context.Context, directory string, embedConfig *appconfig.Embe
 	if err != nil {
 		return nil, err
 	}
-	engine := &Llama{runtime: runtime}
+	engine := &Llama{runtime: runtime, operation: make(chan struct{}, 1)}
+	engine.operation <- struct{}{}
 	var specifications []modelSpecification
 	if embedConfig != nil {
 		engine.embedName = embedConfig.Name()
@@ -180,6 +183,10 @@ func (engine *Llama) Embed(ctx context.Context, texts []string) (_ [][]float32, 
 	if engine.embedName == "" {
 		return nil, errors.New("local embedding model is not configured")
 	}
+	if err := engine.beginOperation(ctx); err != nil {
+		return nil, err
+	}
+	defer engine.endOperation()
 	if len(texts) == 0 {
 		return nil, nil
 	}
@@ -204,8 +211,9 @@ func (engine *Llama) Embed(ctx context.Context, texts []string) (_ [][]float32, 
 		}
 		logResourceBudget(observation.id, "embedding", engine.embedName, budget, ceiling, engine.embedLayers, true)
 	}
+	inputs := make([]string, len(texts))
 	for index := range texts {
-		texts[index] = truncate(texts[index], maximumEmbedChars)
+		inputs[index] = truncate(texts[index], maximumEmbedChars)
 	}
 	embeddings := true
 	contextSize := uint32(embedContextSize)
@@ -220,7 +228,7 @@ func (engine *Llama) Embed(ctx context.Context, texts []string) (_ [][]float32, 
 			if pooling := task.Context().PoolingType(); engine.pooling != "" && engine.pooling != "auto" && pooling.String() != engine.pooling {
 				return fmt.Errorf("embedding model pooling must be %q, got %s", engine.pooling, pooling)
 			}
-			vector, err := task.Context().Embedding(texts[index])
+			vector, err := task.Context().Embedding(inputs[index])
 			if err != nil {
 				return err
 			}
@@ -280,6 +288,10 @@ func (engine *Llama) SHA256() string { return engine.embedSHA256 }
 func (engine *Llama) GenerationSHA256() string { return engine.chatSHA256 }
 
 func (engine *Llama) EnableAdaptiveGeneration(ctx context.Context, configuredLayers *int32) {
+	if err := engine.beginOperation(ctx); err != nil {
+		return
+	}
+	defer engine.endOperation()
 	engine.adaptiveResources = true
 	engine.gpuProfile = engine.newGPUProfile(ctx, configuredLayers)
 }
@@ -313,6 +325,10 @@ func (engine *Llama) generate(ctx context.Context, prompt string, grammar *outpu
 	if engine.chatName == "" {
 		return "", errors.New("local generation model is not configured")
 	}
+	if err := engine.beginOperation(ctx); err != nil {
+		return "", err
+	}
+	defer engine.endOperation()
 	contextSize := uint32(chatContextSize)
 	batchSize := uint32(chatBatchSize)
 	microBatchSize := engine.chatMicroBatch
@@ -436,6 +452,12 @@ func (engine *Llama) Close() error {
 	if engine.runtime == nil {
 		return nil
 	}
+	<-engine.operation
+	defer engine.endOperation()
+	if engine.closed {
+		return nil
+	}
+	engine.closed = true
 	return engine.runtime.Close()
 }
 

@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 
 	"github.com/hybridgroup/yzma/pkg/llama"
@@ -252,7 +251,7 @@ func (r *Runtime) GPUInfo(ctx context.Context) GPUInformation {
 		if kind != llama.GGMLBackendDeviceTypeGPU && kind != llama.GGMLBackendDeviceTypeIGPU {
 			continue
 		}
-		backend := strings.ToLower(llama.GGMLBackendRegName(llama.GGMLBackendDeviceBackendReg(device)))
+		backend := llama.GGMLBackendRegName(llama.GGMLBackendDeviceBackendReg(device))
 		if result.Backend == "" {
 			result.Backend = backend
 		}
