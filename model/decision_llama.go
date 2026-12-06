@@ -10,10 +10,9 @@ import (
 	"strings"
 	"sync"
 
-	llama "github.com/the-dreaming/go-llama/pkg/llamacpp"
-	"github.com/the-dreaming/go-llama/pkg/llamacpp/schema"
-	llamasys "github.com/the-dreaming/go-llama/sys/llamacpp"
 	"github.com/the-dreaming/lucien/config"
+	llama "github.com/the-dreaming/lucien/internal/llamaruntime"
+	llamasys "github.com/the-dreaming/lucien/internal/llamaruntime"
 	"github.com/the-dreaming/lucien/internal/modelcache"
 	"github.com/the-dreaming/lucien/resources"
 )
@@ -22,7 +21,7 @@ type LayaDecider struct {
 	lifecycle   sync.RWMutex
 	closed      bool
 	contextSize uint32
-	runtime     *llama.Llama
+	runtime     *llama.Runtime
 	name        string
 	threads     int32
 	layers      *int32
@@ -52,7 +51,7 @@ func NewLayaDeciderWithConfig(ctx context.Context, directory string, cfg config.
 		n := resources.ConservativeGPULayers
 		layers = &n
 	}
-	if _, err := prepareModel(ctx, runtime, modelSpecification{name: name, url: cfg.URI, sha256: cfg.SHA256, gpuLayers: layers, adaptive: cfg.AdaptiveResources, threads: cfg.Threads}); err != nil {
+	if _, err := prepareNativeModel(ctx, runtime, modelSpecification{name: name, url: cfg.URI, sha256: cfg.SHA256, gpuLayers: layers, adaptive: cfg.AdaptiveResources, threads: cfg.Threads}); err != nil {
 		runtime.Close()
 		return nil, err
 	}
@@ -60,7 +59,7 @@ func NewLayaDeciderWithConfig(ctx context.Context, directory string, cfg config.
 	if contextSize == 0 {
 		contextSize = 512
 	}
-	err = runtime.WithModel(ctx, schema.LoadModelRequest{Name: name, Layers: layers}, func(_ context.Context, task *llama.Task) error {
+	err = runtime.WithModel(ctx, llama.LoadModelRequest{Name: name, Layers: layers}, func(_ context.Context, task *llama.Task) error {
 		task.CachedModel().Lock()
 		defer task.CachedModel().Unlock()
 		if err := validateLayaModel(task.Model()); err != nil {
@@ -123,7 +122,7 @@ func (engine *LayaDecider) Decide(ctx context.Context, request DecisionRequest) 
 	observation.startInference()
 	defer observation.stopInference()
 	var result DecisionResult
-	err = engine.runtime.WithContext(ctx, schema.ContextRequest{LoadModelRequest: schema.LoadModelRequest{Name: engine.name, Layers: engine.layers}, ContextSize: &contextSize, BatchSize: &contextSize, UBatchSize: &contextSize, Embeddings: &embeddings, Threads: threadParam}, func(ctx context.Context, task *llama.Task) error {
+	err = engine.runtime.WithContext(ctx, llama.ContextRequest{LoadModelRequest: llama.LoadModelRequest{Name: engine.name, Layers: engine.layers}, ContextSize: &contextSize, BatchSize: &contextSize, UBatchSize: &contextSize, Embeddings: &embeddings, Threads: threadParam}, func(ctx context.Context, task *llama.Task) error {
 		task.CachedModel().Lock()
 		defer task.CachedModel().Unlock()
 		m := task.Model()

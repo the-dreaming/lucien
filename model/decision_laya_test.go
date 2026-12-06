@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	llama "github.com/the-dreaming/go-llama/sys/llamacpp"
+	llama "github.com/the-dreaming/lucien/internal/llamaruntime"
 )
 
 type fakeLayaMetadata struct {

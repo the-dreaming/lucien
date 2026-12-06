@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	llama "github.com/the-dreaming/go-llama/pkg/llamacpp"
-	"github.com/the-dreaming/go-llama/pkg/llamacpp/schema"
-	llamasys "github.com/the-dreaming/go-llama/sys/llamacpp"
 	"github.com/the-dreaming/lucien/config"
+	llama "github.com/the-dreaming/lucien/internal/llamaruntime"
+	llamasys "github.com/the-dreaming/lucien/internal/llamaruntime"
+	schema "github.com/the-dreaming/lucien/internal/llamaruntime"
 )
 
 type decisionQualityCase struct {
