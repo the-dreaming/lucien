@@ -23,6 +23,8 @@ fi
 
 BUILD_TMP="$(cd "$BUILD_TMP" && pwd -P)"
 arguments=(
+  -DCMAKE_BUILD_TYPE=Release
+  -DCMAKE_INSTALL_LIBDIR=lib
   -DBUILD_SHARED_LIBS=ON
   -DLLAMA_BUILD_TESTS=OFF
   -DLLAMA_BUILD_EXAMPLES=OFF
@@ -32,6 +34,10 @@ arguments=(
   -DLLAMA_BUILD_APP=OFF
   "-DCMAKE_INSTALL_PREFIX=$BUILD_TMP/build/install"
 )
+case "$(uname -s)" in
+  Darwin) arguments+=('-DCMAKE_INSTALL_RPATH=@loader_path') ;;
+  Linux) arguments+=('-DCMAKE_INSTALL_RPATH=$ORIGIN') ;;
+esac
 if [[ "${LUCIEN_PORTABLE:-0}" == "1" ]]; then
   arguments+=(-DGGML_NATIVE=OFF)
 fi
