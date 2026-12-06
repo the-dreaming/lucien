@@ -16,6 +16,7 @@ import (
 	llamasys "github.com/the-dreaming/go-llama/sys/llamacpp"
 
 	appconfig "github.com/the-dreaming/lucien/config"
+	native "github.com/the-dreaming/lucien/internal/llamaruntime"
 	"github.com/the-dreaming/lucien/internal/llmusage"
 	"github.com/the-dreaming/lucien/internal/modelcache"
 	"github.com/the-dreaming/lucien/internal/reasoning"
@@ -36,6 +37,7 @@ type generationLayerPolicy interface {
 
 type Llama struct {
 	runtime           *llama.Llama
+	embedRuntime      *native.Runtime
 	chatName          string
 	chatSHA256        string
 	chatThreads       *int32
@@ -122,6 +124,11 @@ func newLlama(ctx context.Context, directory string, embedConfig *appconfig.Embe
 	engine := &Llama{runtime: runtime}
 	var specifications []modelSpecification
 	if embedConfig != nil {
+		engine.embedRuntime, err = native.New(directory)
+		if err != nil {
+			runtime.Close()
+			return nil, err
+		}
 		engine.embedName = embedConfig.Name()
 		engine.pooling = embedConfig.Pooling
 		engine.queryInstruction = embedConfig.QueryInstruction
@@ -140,7 +147,7 @@ func newLlama(ctx context.Context, directory string, embedConfig *appconfig.Embe
 	if generation != nil {
 		source, err := modelcache.Resolve(generation.URI)
 		if err != nil {
-			runtime.Close()
+			engine.Close()
 			return nil, fmt.Errorf("resolve local generation model path: %w", err)
 		}
 		engine.chatName = source.Name
@@ -159,9 +166,14 @@ func newLlama(ctx context.Context, directory string, embedConfig *appconfig.Embe
 		})
 	}
 	for _, specification := range specifications {
-		actualSHA256, err := prepareModel(ctx, runtime, specification)
+		var actualSHA256 string
+		if specification.name == engine.embedName {
+			actualSHA256, err = prepareNativeModel(ctx, engine.embedRuntime, specification)
+		} else {
+			actualSHA256, err = prepareModel(ctx, runtime, specification)
+		}
 		if err != nil {
-			runtime.Close()
+			engine.Close()
 			return nil, err
 		}
 		if specification.name == engine.embedName {
@@ -278,24 +290,22 @@ func (engine *Llama) Embed(ctx context.Context, texts []string) (_ [][]float32, 
 	}
 	embeddings := true
 	contextSize := uint32(embedContextSize)
-	request := schema.ContextRequest{LoadModelRequest: schema.LoadModelRequest{Name: engine.embedName, Layers: engine.embedLayers}, ContextSize: &contextSize, BatchSize: &contextSize, UBatchSize: &contextSize, Embeddings: &embeddings, Threads: threads}
+	request := native.ContextRequest{LoadModelRequest: native.LoadModelRequest{Name: engine.embedName, Layers: engine.embedLayers}, ContextSize: &contextSize, BatchSize: &contextSize, UBatchSize: &contextSize, Embeddings: &embeddings, Threads: threads}
 	var vectors [][]float32
 	observation.startInference()
 	defer observation.stopInference()
 	for index := range texts {
-		err := engine.runtime.WithContext(ctx, request, func(_ context.Context, task *llama.Task) error {
+		err := engine.embedRuntime.WithContext(ctx, request, func(_ context.Context, task *native.Task) error {
 			task.CachedModel().Lock()
 			defer task.CachedModel().Unlock()
 			if pooling := task.Context().PoolingType(); engine.pooling != "" && engine.pooling != "auto" && pooling.String() != engine.pooling {
 				return fmt.Errorf("embedding model pooling must be %q, got %s", engine.pooling, pooling)
 			}
-			options := llamasys.DefaultEmbeddingOptions()
-			options.Normalize = true
-			batch, err := task.Context().ComputeEmbeddings(task.Model(), texts[index:index+1], options)
+			vector, err := task.Context().Embedding(texts[index])
 			if err != nil {
 				return err
 			}
-			vectors = append(vectors, batch.Embeddings...)
+			vectors = append(vectors, vector)
 			return nil
 		})
 		if err != nil {
@@ -460,8 +470,14 @@ func (engine *Llama) adjustModelLayers(ctx context.Context, name string, current
 	if (*current == nil && layers == -1) || (*current != nil && **current == layers) {
 		return nil
 	}
-	if _, err := engine.runtime.UnloadModel(ctx, name); err != nil {
-		return fmt.Errorf("unload local model for GPU adjustment: %w", err)
+	var unloadErr error
+	if name == engine.embedName {
+		_, unloadErr = engine.embedRuntime.UnloadModel(ctx, name)
+	} else {
+		_, unloadErr = engine.runtime.UnloadModel(ctx, name)
+	}
+	if unloadErr != nil {
+		return fmt.Errorf("unload local model for GPU adjustment: %w", unloadErr)
 	}
 	*current = &layers
 	log.Printf("local model %s: changing GPU offload gpu_layers=%d", name, layers)
@@ -503,7 +519,14 @@ func tokenizeChatPrompt(chatModel *llamasys.Model, prompt string) ([]llamasys.To
 }
 
 func (engine *Llama) Close() error {
-	return engine.runtime.Close()
+	var errs []error
+	if engine.runtime != nil {
+		errs = append(errs, engine.runtime.Close())
+	}
+	if engine.embedRuntime != nil {
+		errs = append(errs, engine.embedRuntime.Close())
+	}
+	return errors.Join(errs...)
 }
 
 func decodePrompt(ctx context.Context, task *llama.Task, tokens []llamasys.Token, batchSize int, inputTokens *int64) error {
