@@ -5,6 +5,11 @@ go 1.26.0
 require github.com/the-dreaming/go-llama v0.1.0
 
 require (
+	github.com/ebitengine/purego v0.10.0 // indirect
+	github.com/jupiterrider/ffi v0.8.0 // indirect
+)
+
+require (
 	github.com/cenkalti/backoff/v5 v5.0.3 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/djthorpe/go-errors v1.0.3 // indirect
@@ -12,6 +17,7 @@ require (
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.29.0 // indirect
+	github.com/hybridgroup/yzma v1.34.0
 	github.com/mutablelogic/go-client v1.3.5 // indirect
 	github.com/mutablelogic/go-server v1.5.18 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.1 // indirect
