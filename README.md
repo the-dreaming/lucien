@@ -6,15 +6,25 @@ A Go library for generation using llama.cpp or the Codex and Claude Code CLIs, l
 
 ## Build
 
-Requires Go 1.25.5+, Git, Make, CMake, a C/C++ compiler, and pkg-config. The native llama.cpp library must also be available **to consuming projects**, including when running `go test ./...`:
+Requires Go 1.26+. Lucien uses yzma v1.34.0 to call llama.cpp without cgo. Go compilation and the default unit tests do not require a C compiler or installed native libraries:
+
+```sh
+CGO_ENABLED=0 go build ./...
+CGO_ENABLED=0 go test ./...
+```
+
+Local inference still requires compatible llama.cpp shared libraries **at runtime**. The supported version is **b12910**, commit `6d0716cff4966cb587c758b1c1baec13ee950fcd`. Set `LUCIEN_LLAMA_LIB` to their directory before creating a local engine. No libraries are downloaded automatically; the Codex and Claude CLI adapters do not need them.
+
+To build the pinned native libraries, install Git, CMake, and a C/C++ compiler, then run:
 
 ```sh
 ./scripts/build-native.sh
-# Run the PKG_CONFIG_PATH export printed by the script in this session.
-go test ./...
+# Run the LUCIEN_LLAMA_LIB export printed by the script in this session.
 ```
 
-The script builds the Lucien go-llama fork v0.1.0 and its pinned llama.cpp revision (b12910). `LUCIEN_LLAMA_BUILD_DIR` selects the checkout; `LUCIEN_PORTABLE=1` disables machine-specific optimizations, and `BUILD_JOBS` limits build parallelism. Additional toolchains and libraries may be required depending on the platform.
+`LUCIEN_LLAMA_BUILD_DIR` selects the checkout; `LUCIEN_PORTABLE=1` disables machine-specific CPU optimizations, and `BUILD_JOBS` limits build parallelism (default 2). `LUCIEN_CMAKE_ARGS` accepts whitespace-separated additional CMake flags, such as `-DGGML_CUDA=ON`; extra accelerator toolchains may be required. Alternatively, supply trusted prebuilt shared libraries for the same llama.cpp version, platform and accelerator. Distribute the entire required library set together, not only `libllama`; preserve relative library dependencies. Do not mix versions or change the library directory after initialization.
+
+On Linux, the FFI layer also requires the system `libffi` runtime (for example, `libffi8` on Ubuntu), including when running tests; macOS and Windows use the FFI package's embedded library by default. The source-build script is for macOS and Linux. Windows applications may use compatible prebuilt DLLs or build the pinned source with CMake; native Windows execution is not yet validated. Each runtime serializes operations and releases its models/contexts on `Close`, which waits for in-flight operations and is idempotent. The process-global backend stays loaded so closing one runtime cannot invalidate another. Cancellation is checked between native calls and does not interrupt an encode/decode already in progress.
 
 ## Versioning
 
@@ -45,7 +55,7 @@ if err != nil { return err }
 answer, err := generator.Generate(ctx, prompt)
 ```
 
-Imports: `github.com/the-dreaming/lucien` and `github.com/the-dreaming/lucien/config`. `NewLocal` loads both models. To load only one, use `model.NewGenerationLlamaWithConfig(ctx, directory, generation)` or `model.NewEmbeddingLlamaWithConfig(ctx, directory, embedding)`. The caller must close each runtime. The default models are large; GGUF files can be configured using `hf://` or `https://` URIs and SHA-256 checksums. The caller may set `Embedding.QueryInstruction` for query-specific instructions; the default is empty. `engine.Embed` and `engine.EmbedQuery` provide embeddings; `engine.WithOutputGrammar` restricts local output using a regular expression.
+Imports: `github.com/the-dreaming/lucien` and `github.com/the-dreaming/lucien/config`. `NewLocal` loads both models. To load only one, use `model.NewGenerationLlamaWithConfig(ctx, directory, generation)` or `model.NewEmbeddingLlamaWithConfig(ctx, directory, embedding)`. The caller must close each runtime. The default models are large; GGUF files can be configured using `hf://` or `https://` URIs and SHA-256 checksums. The caller may set `Embedding.QueryInstruction` for query-specific instructions; the default is empty. `engine.Embed` and `engine.EmbedQuery` provide embeddings; `engine.WithOutputGrammar` restricts local output using a regular expression. It retains Lucien's byte-wise matcher and stops at the first complete token-boundary match, including an empty result when allowed; it does not switch to native GBNF termination. Multibyte literal regex semantics are not newly guaranteed by this migration.
 
 ### Changing local models
 
@@ -82,7 +92,7 @@ The `Decider` interface is model-independent. `LayaDecider` is an adapter specif
 
 For routing, prefer a short current request over conversation history. A synthetic audit-detection evaluation suggests keeping the 512-token default and using 1,024 total tokens as a conservative initial application ceiling, not an accuracy guarantee. Errors also occur on short inputs; request position strongly affects results. See [Laya context-length evaluation](docs/laya-quality.md) for the dataset, measured accuracy, limitations and reproduction instructions.
 
-To run the opt-in real-model integration test, download the default GGUF and set `LAYA_TEST_GGUF` to its path before running `go test -run TestDecisionLlamaIntegration ./model`. The test copies the model into a temporary cache and verifies its pinned checksum.
+To run the opt-in real-model integration test, set `LUCIEN_LLAMA_LIB`, download the default GGUF and set `LAYA_TEST_GGUF` to its path before running `CGO_ENABLED=0 go test -run TestDecisionLlamaIntegration ./model`. The test copies the model into a temporary cache and verifies its pinned checksum. For the default Qwen embedding and generation tests, set `LUCIEN_TEST_CACHE` to the populated model cache and run `CGO_ENABLED=0 go test -timeout 10m -run '^TestDefault' ./model`. These opt-in tests can download missing configured models; use the documented default cache layout and allow enough memory for the models. See [migration validation](docs/yzma-migration.md) for the comparison with `v0.4.x`.
 
 ## Resource configuration
 
@@ -102,7 +112,7 @@ This is a best-effort policy, **not a hard memory or CPU limit**: non-adaptive c
 
 ## Local test CLI
 
-After building the native dependencies and setting `PKG_CONFIG_PATH` as described above:
+After providing the native libraries and setting `LUCIEN_LLAMA_LIB` as described above:
 
 ```sh
 go build -o lucien ./cmd/lucien
