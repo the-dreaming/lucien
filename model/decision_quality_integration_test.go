@@ -11,9 +11,7 @@ import (
 	"time"
 
 	"github.com/the-dreaming/lucien/config"
-	llama "github.com/the-dreaming/lucien/internal/llamaruntime"
-	llamasys "github.com/the-dreaming/lucien/internal/llamaruntime"
-	schema "github.com/the-dreaming/lucien/internal/llamaruntime"
+	native "github.com/the-dreaming/lucien/internal/llamaruntime"
 )
 
 type decisionQualityCase struct {
@@ -66,12 +64,12 @@ func TestLayaDecisionQuality(t *testing.T) {
 	}
 	var measurements []decisionQualityMeasurement
 	var overhead int
-	err = engine.runtime.WithModel(ctx, schema.LoadModelRequest{Name: engine.name, Layers: engine.layers}, func(_ context.Context, task *llama.Task) error {
+	err = engine.runtime.WithModel(ctx, native.LoadModelRequest{Name: engine.name, Layers: engine.layers}, func(_ context.Context, task *native.Task) error {
 		task.CachedModel().Lock()
 		defer task.CachedModel().Unlock()
 		overhead = 6
 		for _, text := range []string{"noul question: " + auditQualityInstructions, " false: no, the statement does not hold", " true: yes, the statement holds"} {
-			tokens, err := task.Model().Tokenize(text, llamasys.TokenizeOptions{})
+			tokens, err := task.Model().Tokenize(text, native.TokenizeOptions{})
 			if err != nil {
 				return err
 			}
@@ -100,12 +98,12 @@ func TestLayaDecisionQuality(t *testing.T) {
 			for _, position := range positions {
 				var state string
 				var stateTokens int
-				err := engine.runtime.WithModel(ctx, schema.LoadModelRequest{Name: engine.name, Layers: engine.layers}, func(_ context.Context, task *llama.Task) error {
+				err := engine.runtime.WithModel(ctx, native.LoadModelRequest{Name: engine.name, Layers: engine.layers}, func(_ context.Context, task *native.Task) error {
 					task.CachedModel().Lock()
 					defer task.CachedModel().Unlock()
 					if size == 0 {
 						state = tc.Text
-						tokens, e := task.Model().Tokenize(state, llamasys.TokenizeOptions{})
+						tokens, e := task.Model().Tokenize(state, native.TokenizeOptions{})
 						stateTokens = len(tokens)
 						return e
 					}
@@ -143,7 +141,7 @@ func TestLayaDecisionQuality(t *testing.T) {
 	}
 }
 
-func qualityState(m *llamasys.Model, text, position string, budget int) (string, int, error) {
+func qualityState(m *native.Model, text, position string, budget int) (string, int, error) {
 	request := "User request: " + text + "\n"
 	padding := "Background context: The project has documentation, a release schedule, and a list of routine maintenance items.\n"
 	parts := func(n int) string {
@@ -159,7 +157,7 @@ func qualityState(m *llamasys.Model, text, position string, budget int) (string,
 	low, high := 0, budget
 	for low < high {
 		mid := (low + high + 1) / 2
-		tokens, err := m.Tokenize(parts(mid), llamasys.TokenizeOptions{})
+		tokens, err := m.Tokenize(parts(mid), native.TokenizeOptions{})
 		if err != nil {
 			return "", 0, err
 		}
@@ -170,7 +168,7 @@ func qualityState(m *llamasys.Model, text, position string, budget int) (string,
 		}
 	}
 	state := parts(low)
-	tokens, err := m.Tokenize(state, llamasys.TokenizeOptions{})
+	tokens, err := m.Tokenize(state, native.TokenizeOptions{})
 	if err != nil {
 		return "", 0, err
 	}

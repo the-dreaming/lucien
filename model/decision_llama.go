@@ -11,8 +11,8 @@ import (
 	"sync"
 
 	"github.com/the-dreaming/lucien/config"
-	llama "github.com/the-dreaming/lucien/internal/llamaruntime"
-	llamasys "github.com/the-dreaming/lucien/internal/llamaruntime"
+	native "github.com/the-dreaming/lucien/internal/llamaruntime"
+
 	"github.com/the-dreaming/lucien/internal/modelcache"
 	"github.com/the-dreaming/lucien/resources"
 )
@@ -21,7 +21,7 @@ type LayaDecider struct {
 	lifecycle   sync.RWMutex
 	closed      bool
 	contextSize uint32
-	runtime     *llama.Runtime
+	runtime     *native.Runtime
 	name        string
 	threads     int32
 	layers      *int32
@@ -42,7 +42,7 @@ func NewLayaDeciderWithConfig(ctx context.Context, directory string, cfg config.
 		return nil, fmt.Errorf("resolve decision model path: %w", err)
 	}
 	name := source.Name
-	runtime, err := llama.New(directory)
+	runtime, err := native.New(directory)
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +59,7 @@ func NewLayaDeciderWithConfig(ctx context.Context, directory string, cfg config.
 	if contextSize == 0 {
 		contextSize = 512
 	}
-	err = runtime.WithModel(ctx, llama.LoadModelRequest{Name: name, Layers: layers}, func(_ context.Context, task *llama.Task) error {
+	err = runtime.WithModel(ctx, native.LoadModelRequest{Name: name, Layers: layers}, func(_ context.Context, task *native.Task) error {
 		task.CachedModel().Lock()
 		defer task.CachedModel().Unlock()
 		if err := validateLayaModel(task.Model()); err != nil {
@@ -122,7 +122,7 @@ func (engine *LayaDecider) Decide(ctx context.Context, request DecisionRequest) 
 	observation.startInference()
 	defer observation.stopInference()
 	var result DecisionResult
-	err = engine.runtime.WithContext(ctx, llama.ContextRequest{LoadModelRequest: llama.LoadModelRequest{Name: engine.name, Layers: engine.layers}, ContextSize: &contextSize, BatchSize: &contextSize, UBatchSize: &contextSize, Embeddings: &embeddings, Threads: threadParam}, func(ctx context.Context, task *llama.Task) error {
+	err = engine.runtime.WithContext(ctx, native.ContextRequest{LoadModelRequest: native.LoadModelRequest{Name: engine.name, Layers: engine.layers}, ContextSize: &contextSize, BatchSize: &contextSize, UBatchSize: &contextSize, Embeddings: &embeddings, Threads: threadParam}, func(ctx context.Context, task *native.Task) error {
 		task.CachedModel().Lock()
 		defer task.CachedModel().Unlock()
 		m := task.Model()
@@ -165,7 +165,7 @@ type layaModelMetadata interface {
 
 func validateLayaModel(metadata layaModelMetadata) error {
 	kind, err := metadata.MetaValue("modern-bert.decision.type")
-	if errors.Is(err, llamasys.ErrKeyNotFound) {
+	if errors.Is(err, native.ErrKeyNotFound) {
 		return errors.New("decision model must be a Laya GGUF")
 	}
 	if err != nil {
@@ -186,7 +186,7 @@ func validateLayaModel(metadata layaModelMetadata) error {
 	return nil
 }
 
-func layaToken(m *llamasys.Model, key string) (llamasys.Token, error) {
+func layaToken(m *native.Model, key string) (native.Token, error) {
 	value, err := m.MetaValue("tokenizer.ggml." + key + "_token_id")
 	if err != nil {
 		return 0, err
@@ -195,10 +195,10 @@ func layaToken(m *llamasys.Model, key string) (llamasys.Token, error) {
 	if err != nil || id < 0 {
 		return 0, fmt.Errorf("invalid %s token ID", key)
 	}
-	return llamasys.Token(id), nil
+	return native.Token(id), nil
 }
 
-func layaTemperature(m *llamasys.Model, typ string, n int) (float64, error) {
+func layaTemperature(m *native.Model, typ string, n int) (float64, error) {
 	bucket := ""
 	switch {
 	case n == 2:
@@ -215,7 +215,7 @@ func layaTemperature(m *llamasys.Model, typ string, n int) (float64, error) {
 	if err != nil {
 		value, err = m.MetaValue(base)
 	}
-	if errors.Is(err, llamasys.ErrKeyNotFound) {
+	if errors.Is(err, native.ErrKeyNotFound) {
 		return 1, nil
 	}
 	if err != nil {
@@ -228,7 +228,7 @@ func layaTemperature(m *llamasys.Model, typ string, n int) (float64, error) {
 	return t, nil
 }
 
-func fitLayaHead(tokens *[]llamasys.Token, markers []int, maxHead int, sep, mask llamasys.Token) error {
+func fitLayaHead(tokens *[]native.Token, markers []int, maxHead int, sep, mask native.Token) error {
 	if maxHead < 16 || len(markers) == 0 {
 		return errors.New("invalid Laya head budget")
 	}
@@ -248,14 +248,14 @@ func fitLayaHead(tokens *[]llamasys.Token, markers []int, maxHead int, sep, mask
 			break
 		}
 	}
-	options := make([][]llamasys.Token, len(markers))
+	options := make([][]native.Token, len(markers))
 	totalOptions := 0
 	for i, marker := range markers {
 		stop := end
 		if i+1 < len(markers) {
 			stop = markers[i+1]
 		}
-		options[i] = append([]llamasys.Token(nil), source[marker:stop]...)
+		options[i] = append([]native.Token(nil), source[marker:stop]...)
 		if len(options[i]) == 0 || options[i][0] != mask {
 			return errors.New("invalid Laya option marker")
 		}
@@ -277,7 +277,7 @@ func fitLayaHead(tokens *[]llamasys.Token, markers []int, maxHead int, sep, mask
 		setMax(max(4, (maxHead-min(maxHead, 16))/len(options)))
 	}
 	questionMax := max(8, maxHead-min(maxHead, totalOptions))
-	out := make([]llamasys.Token, 0, len(source))
+	out := make([]native.Token, 0, len(source))
 	out = append(out, source[0])
 	questionEnd := min(markers[0]-1, 1+questionMax)
 	out = append(out, source[1:questionEnd]...)
@@ -293,7 +293,7 @@ func fitLayaHead(tokens *[]llamasys.Token, markers []int, maxHead int, sep, mask
 	return nil
 }
 
-func evaluateLayaQuestion(ctx context.Context, m *llamasys.Model, c *llamasys.Context, state string, q DecisionQuestion, contextSize uint32) (DecisionAnswer, error) {
+func evaluateLayaQuestion(ctx context.Context, m *native.Model, c *native.Context, state string, q DecisionQuestion, contextSize uint32) (DecisionAnswer, error) {
 	bos, err := layaToken(m, "bos")
 	if err != nil {
 		return DecisionAnswer{}, err
@@ -321,10 +321,10 @@ func evaluateLayaQuestion(ctx context.Context, m *llamasys.Model, c *llamasys.Co
 	if err != nil {
 		return DecisionAnswer{}, err
 	}
-	var tokens []llamasys.Token
+	var tokens []native.Token
 	tokens = append(tokens, bos)
 	appendText := func(s string) error {
-		t, e := m.Tokenize(s, llamasys.TokenizeOptions{})
+		t, e := m.Tokenize(s, native.TokenizeOptions{})
 		if e == nil {
 			tokens = append(tokens, t...)
 		}
@@ -372,7 +372,7 @@ func evaluateLayaQuestion(ctx context.Context, m *llamasys.Model, c *llamasys.Co
 	if uint64(len(tokens)) > uint64(contextSize) {
 		return DecisionAnswer{}, fmt.Errorf("decision input exceeds %d token budget", contextSize)
 	}
-	batch, err := llamasys.NewBatch(int32(len(tokens)), 1)
+	batch, err := native.NewBatch(int32(len(tokens)), 1)
 	if err != nil {
 		return DecisionAnswer{}, err
 	}

@@ -57,7 +57,7 @@ func BatchFromTokens(tokens []Token, position int32, sequence int32, output bool
 		return nil, err
 	}
 	for i, token := range tokens {
-		if err := batch.Add(token, position+int32(i), sequence, output); err != nil {
+		if err := batch.Add(token, position+int32(i), sequence, output && i == len(tokens)-1); err != nil {
 			batch.Close()
 			return nil, err
 		}

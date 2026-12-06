@@ -3,13 +3,11 @@ package model
 import (
 	"context"
 	"fmt"
+	native "github.com/the-dreaming/lucien/internal/llamaruntime"
 	"math"
 	"regexp/syntax"
 	"sort"
 	"unicode/utf8"
-
-	llama "github.com/the-dreaming/go-llama/pkg/llamacpp"
-	llamasys "github.com/the-dreaming/go-llama/sys/llamacpp"
 )
 
 // A flat response schema can be expressed as a regular language over token bytes.
@@ -131,7 +129,7 @@ func (grammar outputGrammar) complete(cursor grammarCursor) bool {
 	return false
 }
 
-func (grammar outputGrammar) sample(ctx context.Context, task *llama.Task, states grammarCursor, pieces map[llamasys.Token]string) (llamasys.Token, string, grammarCursor, error) {
+func (grammar outputGrammar) sample(ctx context.Context, task *native.Task, states grammarCursor, pieces map[native.Token]string) (native.Token, string, grammarCursor, error) {
 	logits, err := task.Context().GetLogits(-1)
 	if err != nil {
 		return 0, "", grammarCursor{}, err
@@ -144,13 +142,13 @@ func (grammar outputGrammar) sample(ctx context.Context, task *llama.Task, state
 		}
 	}
 	try := func(index int) (string, grammarCursor) {
-		token := llamasys.Token(index)
+		token := native.Token(index)
 		if task.Model().IsEOG(token) || math.IsInf(float64(logits[index]), -1) {
 			return "", grammarCursor{}
 		}
 		piece, cached := pieces[token]
 		if !cached {
-			piece, _ = task.Model().Detokenize([]llamasys.Token{token}, llamasys.DefaultDetokenizeOptions())
+			piece, _ = task.Model().Detokenize([]native.Token{token}, native.DefaultDetokenizeOptions())
 			pieces[token] = piece
 		}
 		if piece == "" {
@@ -159,7 +157,7 @@ func (grammar outputGrammar) sample(ctx context.Context, task *llama.Task, state
 		return piece, grammar.advance(states, piece)
 	}
 	if piece, next := try(best); len(next.states) > 0 {
-		return llamasys.Token(best), piece, next, nil
+		return native.Token(best), piece, next, nil
 	}
 	order := make([]int, len(logits))
 	for index := range order {
@@ -171,15 +169,15 @@ func (grammar outputGrammar) sample(ctx context.Context, task *llama.Task, state
 			return 0, "", grammarCursor{}, err
 		}
 		if piece, next := try(index); len(next.states) > 0 {
-			return llamasys.Token(index), piece, next, nil
+			return native.Token(index), piece, next, nil
 		}
 	}
 	return 0, "", grammarCursor{}, fmt.Errorf("no token matches the output grammar")
 }
 
-func (grammar outputGrammar) generate(ctx context.Context, task *llama.Task, promptTokens int, outputTokens *int64) (string, error) {
+func (grammar outputGrammar) generate(ctx context.Context, task *native.Task, promptTokens int, outputTokens *int64) (string, error) {
 	states := grammar.start()
-	pieces := make(map[llamasys.Token]string)
+	pieces := make(map[native.Token]string)
 	var output []byte
 	if grammar.complete(states) {
 		return "", nil
@@ -201,7 +199,7 @@ func (grammar outputGrammar) generate(ctx context.Context, task *llama.Task, pro
 			}
 			return string(output), nil
 		}
-		batch, err := llamasys.BatchFromTokens([]llamasys.Token{token}, int32(promptTokens+index), 0, true)
+		batch, err := native.BatchFromTokens([]native.Token{token}, int32(promptTokens+index), 0, true)
 		if err != nil {
 			return "", err
 		}

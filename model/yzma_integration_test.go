@@ -5,10 +5,104 @@ import (
 	"encoding/json"
 	"math"
 	"os"
+	"regexp"
+	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	"github.com/the-dreaming/lucien/config"
 )
+
+func TestDefaultGenerationIntegration(t *testing.T) {
+	cache := os.Getenv("LUCIEN_TEST_CACHE")
+	if cache == "" {
+		t.Skip("set LUCIEN_TEST_CACHE to the populated default model cache")
+	}
+	cfg := config.DefaultGenerationConfig()
+	zero := int32(0)
+	cfg.GPULayers, cfg.Threads, cfg.AdaptiveResources = &zero, 1, false
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	engine, err := NewGenerationLlamaWithConfig(ctx, cache, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.Close()
+	outputs := make(map[string]string)
+	for _, tc := range []struct{ name, prompt, pattern string }{
+		{"choice", "Is Paris the capital of France? Reply yes or no.", `^(yes|no)$`},
+		{"json", "Return a JSON object with ok=true.", `^\{"ok":(true|false)\}$`},
+		{"optional", "Return yes with an optional exclamation mark.", `^yes!?$`},
+		{"empty", "Produce no characters.", `^$`},
+	} {
+		if !t.Run(tc.name, func(t *testing.T) {
+			generator, err := engine.WithOutputGrammar(tc.pattern)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text, err := generator.Generate(ctx, tc.prompt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !regexp.MustCompile(tc.pattern).MatchString(text) {
+				t.Fatalf("invalid constrained output %q", text)
+			}
+			outputs[tc.name] = text
+			t.Logf("%s output=%q", tc.name, text)
+		}) {
+			return
+		}
+	}
+	if output := os.Getenv("LUCIEN_TEST_REFERENCE_OUTPUT"); output != "" {
+		data, err := json.Marshal(outputs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(output, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if reference := os.Getenv("LUCIEN_TEST_GENERATION_REFERENCE"); reference != "" {
+		data, err := os.ReadFile(reference)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var expected map[string]string
+		if err := json.Unmarshal(data, &expected); err != nil {
+			t.Fatal(err)
+		}
+		for name, text := range outputs {
+			if want, ok := expected[name]; !ok || text != want {
+				t.Fatalf("%s output=%q, v0.4.x=%q", name, text, want)
+			}
+		}
+	}
+	text, err := engine.Generate(ctx, "Reply with only the word hello.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(text) == "" || !utf8.ValidString(text) {
+		t.Fatalf("invalid generation %q", text)
+	}
+	t.Logf("unconstrained output=%q", text)
+	if _, err := engine.WithOutputGrammar("["); err == nil {
+		t.Fatal("accepted invalid regex")
+	}
+	cancelled, stop := context.WithCancel(context.Background())
+	stop()
+	if _, err := engine.Generate(cancelled, "test"); err != context.Canceled {
+		t.Fatalf("cancelled generation: %v", err)
+	}
+	if err := engine.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if os.Getenv("LUCIEN_TEST_REFERENCE_OUTPUT") == "" {
+		if _, err := engine.Generate(context.Background(), "test"); err == nil {
+			t.Fatal("generation after Close succeeded")
+		}
+	}
+}
 
 func TestDefaultEmbeddingIntegration(t *testing.T) {
 	cache := os.Getenv("LUCIEN_TEST_CACHE")

@@ -4,19 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	native "github.com/the-dreaming/lucien/internal/llamaruntime"
 	"log"
 	"math"
 	"os"
-	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
-	llama "github.com/the-dreaming/go-llama/pkg/llamacpp"
-	"github.com/the-dreaming/go-llama/pkg/llamacpp/schema"
-	llamasys "github.com/the-dreaming/go-llama/sys/llamacpp"
-
 	appconfig "github.com/the-dreaming/lucien/config"
-	native "github.com/the-dreaming/lucien/internal/llamaruntime"
+
 	"github.com/the-dreaming/lucien/internal/llmusage"
 	"github.com/the-dreaming/lucien/internal/modelcache"
 	"github.com/the-dreaming/lucien/internal/reasoning"
@@ -36,8 +32,7 @@ type generationLayerPolicy interface {
 }
 
 type Llama struct {
-	runtime           *llama.Llama
-	embedRuntime      *native.Runtime
+	runtime           *native.Runtime
 	chatName          string
 	chatSHA256        string
 	chatThreads       *int32
@@ -117,18 +112,13 @@ func newLlama(ctx context.Context, directory string, embedConfig *appconfig.Embe
 	if err := os.MkdirAll(directory, 0700); err != nil {
 		return nil, err
 	}
-	runtime, err := llama.New(directory)
+	runtime, err := native.New(directory)
 	if err != nil {
 		return nil, err
 	}
 	engine := &Llama{runtime: runtime}
 	var specifications []modelSpecification
 	if embedConfig != nil {
-		engine.embedRuntime, err = native.New(directory)
-		if err != nil {
-			runtime.Close()
-			return nil, err
-		}
 		engine.embedName = embedConfig.Name()
 		engine.pooling = embedConfig.Pooling
 		engine.queryInstruction = embedConfig.QueryInstruction
@@ -166,12 +156,7 @@ func newLlama(ctx context.Context, directory string, embedConfig *appconfig.Embe
 		})
 	}
 	for _, specification := range specifications {
-		var actualSHA256 string
-		if specification.name == engine.embedName {
-			actualSHA256, err = prepareNativeModel(ctx, engine.embedRuntime, specification)
-		} else {
-			actualSHA256, err = prepareModel(ctx, runtime, specification)
-		}
+		actualSHA256, err := prepareNativeModel(ctx, runtime, specification)
 		if err != nil {
 			engine.Close()
 			return nil, err
@@ -187,72 +172,6 @@ func newLlama(ctx context.Context, directory string, embedConfig *appconfig.Embe
 	}
 	log.Println("startup: models loaded")
 	return engine, nil
-}
-
-func prepareModel(ctx context.Context, runtime *llama.Llama, specification modelSpecification) (string, error) {
-	checksum, err := cachedModelChecksum(ctx, runtime, specification)
-	if err != nil {
-		checksum, err = downloadModel(ctx, runtime, specification)
-		if err != nil {
-			return "", err
-		}
-	}
-	log.Printf("startup: verified model %s", specification.name)
-	if specification.adaptive {
-		budget, release, err := resources.Acquire(ctx, specification.threads)
-		if err != nil {
-			return "", err
-		}
-		defer release()
-		logResourceBudget(0, "load", specification.name, budget, specification.threads, specification.gpuLayers, false)
-	}
-	log.Printf("startup: loading model %s", specification.name)
-	if _, err := runtime.LoadModel(ctx, schema.LoadModelRequest{Name: specification.name, Layers: specification.gpuLayers}); err != nil {
-		return "", fmt.Errorf("load %s: %w", specification.name, err)
-	}
-	return checksum, nil
-}
-
-func cachedModelChecksum(ctx context.Context, runtime *llama.Llama, specification modelSpecification) (string, error) {
-	modelFile, err := runtime.GetModel(ctx, specification.name)
-	if err != nil {
-		return "", err
-	}
-	return verifyModelOrRemove(runtime.Store.Path(), modelFile.Path, specification.sha256)
-}
-
-func downloadModel(ctx context.Context, runtime *llama.Llama, specification modelSpecification) (string, error) {
-	log.Printf("startup: downloading model %s", specification.name)
-	source, err := modelcache.Resolve(specification.url)
-	if err != nil {
-		return "", fmt.Errorf("resolve %s: %w", specification.name, err)
-	}
-	if source.Name != specification.name && filepath.Base(source.Name) != specification.name {
-		return "", fmt.Errorf("download %s: resolved cache path %q does not match", specification.name, source.Name)
-	}
-	lastPercentage := -1
-	checksum, err := modelcache.Download(ctx, nil, runtime.Store.Path(), source, specification.sha256, func(downloaded, total int64) {
-		if total > 0 {
-			percentage := int(downloaded * 100 / total)
-			if percentage > lastPercentage {
-				lastPercentage = percentage
-				log.Printf("startup: download %s: %d%%", specification.name, percentage)
-			}
-		}
-	})
-	if err != nil {
-		return "", fmt.Errorf("download %s: %w", specification.name, err)
-	}
-	return checksum, nil
-}
-
-func verifyModelOrRemove(directory, filename, expectedChecksum string) (string, error) {
-	modelPath := filepath.Join(directory, filename)
-	checksum, err := verifiedSHA256(modelPath, expectedChecksum)
-	if err != nil {
-		_ = os.Remove(modelPath)
-	}
-	return checksum, err
 }
 
 func (engine *Llama) Embed(ctx context.Context, texts []string) (_ [][]float32, err error) {
@@ -295,7 +214,7 @@ func (engine *Llama) Embed(ctx context.Context, texts []string) (_ [][]float32, 
 	observation.startInference()
 	defer observation.stopInference()
 	for index := range texts {
-		err := engine.embedRuntime.WithContext(ctx, request, func(_ context.Context, task *native.Task) error {
+		err := engine.runtime.WithContext(ctx, request, func(_ context.Context, task *native.Task) error {
 			task.CachedModel().Lock()
 			defer task.CachedModel().Unlock()
 			if pooling := task.Context().PoolingType(); engine.pooling != "" && engine.pooling != "auto" && pooling.String() != engine.pooling {
@@ -424,13 +343,13 @@ func (engine *Llama) generate(ctx context.Context, prompt string, grammar *outpu
 	generatedText := ""
 	observation.startInference()
 	defer observation.stopInference()
-	err = engine.runtime.WithContext(ctx, schema.ContextRequest{
-		LoadModelRequest: schema.LoadModelRequest{Name: engine.chatName, Layers: engine.chatLayers},
+	err = engine.runtime.WithContext(ctx, native.ContextRequest{
+		LoadModelRequest: native.LoadModelRequest{Name: engine.chatName, Layers: engine.chatLayers},
 		ContextSize:      &contextSize,
 		BatchSize:        &batchSize,
 		UBatchSize:       &microBatchSize,
 		Threads:          threads,
-	}, func(ctx context.Context, task *llama.Task) error {
+	}, func(ctx context.Context, task *native.Task) error {
 		task.CachedModel().Lock()
 		defer task.CachedModel().Unlock()
 		tokens, err := tokenizeChatPrompt(task.Model(), prompt)
@@ -470,12 +389,7 @@ func (engine *Llama) adjustModelLayers(ctx context.Context, name string, current
 	if (*current == nil && layers == -1) || (*current != nil && **current == layers) {
 		return nil
 	}
-	var unloadErr error
-	if name == engine.embedName {
-		_, unloadErr = engine.embedRuntime.UnloadModel(ctx, name)
-	} else {
-		_, unloadErr = engine.runtime.UnloadModel(ctx, name)
-	}
+	_, unloadErr := engine.runtime.UnloadModel(ctx, name)
 	if unloadErr != nil {
 		return fmt.Errorf("unload local model for GPU adjustment: %w", unloadErr)
 	}
@@ -484,12 +398,12 @@ func (engine *Llama) adjustModelLayers(ctx context.Context, name string, current
 	return nil
 }
 
-func tokenizeChatPrompt(chatModel *llamasys.Model, prompt string) ([]llamasys.Token, error) {
+func tokenizeChatPrompt(chatModel *native.Model, prompt string) ([]native.Token, error) {
 	const contentMarker = "LucienPromptContent"
 	if !chatModel.HasChatTemplate() {
 		return nil, errors.New("local generation model has no chat template")
 	}
-	template, err := llamasys.ApplyTemplateWithModel(chatModel, "", []llamasys.ChatMessage{{Role: "user", Content: contentMarker}}, true)
+	template, err := native.ApplyTemplateWithModel(chatModel, "", []native.ChatMessage{{Role: "user", Content: contentMarker}}, true)
 	if err != nil {
 		return nil, fmt.Errorf("apply local generation chat template: %w", err)
 	}
@@ -497,7 +411,7 @@ func tokenizeChatPrompt(chatModel *llamasys.Model, prompt string) ([]llamasys.To
 	if !ok || strings.Contains(after, contentMarker) {
 		return nil, errors.New("local generation model has an unsupported chat template")
 	}
-	tokenOptions := llamasys.DefaultTokenizeOptions()
+	tokenOptions := native.DefaultTokenizeOptions()
 	tokenOptions.AddSpecial = true
 	tokenOptions.ParseSpecial = true
 	prefix, err := chatModel.Tokenize(before, tokenOptions)
@@ -519,23 +433,19 @@ func tokenizeChatPrompt(chatModel *llamasys.Model, prompt string) ([]llamasys.To
 }
 
 func (engine *Llama) Close() error {
-	var errs []error
-	if engine.runtime != nil {
-		errs = append(errs, engine.runtime.Close())
+	if engine.runtime == nil {
+		return nil
 	}
-	if engine.embedRuntime != nil {
-		errs = append(errs, engine.embedRuntime.Close())
-	}
-	return errors.Join(errs...)
+	return engine.runtime.Close()
 }
 
-func decodePrompt(ctx context.Context, task *llama.Task, tokens []llamasys.Token, batchSize int, inputTokens *int64) error {
+func decodePrompt(ctx context.Context, task *native.Task, tokens []native.Token, batchSize int, inputTokens *int64) error {
 	for _, bounds := range tokenChunks(len(tokens), batchSize) {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		lastBatch := bounds[1] == len(tokens)
-		batch, err := llamasys.BatchFromTokens(tokens[bounds[0]:bounds[1]], int32(bounds[0]), 0, lastBatch)
+		batch, err := native.BatchFromTokens(tokens[bounds[0]:bounds[1]], int32(bounds[0]), 0, lastBatch)
 		if err != nil {
 			return err
 		}
@@ -549,10 +459,10 @@ func decodePrompt(ctx context.Context, task *llama.Task, tokens []llamasys.Token
 	return nil
 }
 
-func sampleResponse(ctx context.Context, task *llama.Task, promptTokens []llamasys.Token, outputTokens *int64) (string, error) {
-	parameters := llamasys.DefaultSamplerParams()
+func sampleResponse(ctx context.Context, task *native.Task, promptTokens []native.Token, outputTokens *int64) (string, error) {
+	parameters := native.DefaultSamplerParams()
 	parameters.Temperature, parameters.TopP, parameters.TopK = 0.1, 0.8, 20
-	sampler, err := llamasys.NewSampler(task.Model(), parameters)
+	sampler, err := native.NewSampler(task.Model(), parameters)
 	if err != nil {
 		return "", err
 	}
@@ -570,12 +480,12 @@ func sampleResponse(ctx context.Context, task *llama.Task, promptTokens []llamas
 		if task.Model().IsEOG(token) {
 			return output.String(), nil
 		}
-		piece, err := task.Model().Detokenize([]llamasys.Token{token}, llamasys.DefaultDetokenizeOptions())
+		piece, err := task.Model().Detokenize([]native.Token{token}, native.DefaultDetokenizeOptions())
 		if err != nil {
 			return "", err
 		}
 		output.WriteString(piece)
-		nextBatch, err := llamasys.BatchFromTokens([]llamasys.Token{token}, int32(len(promptTokens)+index), 0, true)
+		nextBatch, err := native.BatchFromTokens([]native.Token{token}, int32(len(promptTokens)+index), 0, true)
 		if err != nil {
 			return "", err
 		}
