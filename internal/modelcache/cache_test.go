@@ -37,12 +37,16 @@ func TestDownloadAndVerify(t *testing.T) {
 	defer server.Close()
 	root := t.TempDir()
 	source := Source{URL: server.URL, Name: "repo/model.gguf"}
-	got, err := Download(context.Background(), server.Client(), root, source, sum)
+	var downloaded, total int64
+	got, err := Download(context.Background(), server.Client(), root, source, sum, func(n, size int64) { downloaded, total = n, size })
+	if downloaded != int64(len(content)) || total != int64(len(content)) {
+		t.Fatalf("progress=%d/%d", downloaded, total)
+	}
 	if err != nil || got != sum {
 		t.Fatalf("download: %s, %v", got, err)
 	}
 	filename := filepath.Join(root, source.Name)
-	if _, err := Download(context.Background(), server.Client(), root, source, "invalid"); err == nil {
+	if _, err := Download(context.Background(), server.Client(), root, source, "invalid", nil); err == nil {
 		t.Fatal("accepted invalid checksum")
 	}
 	if got, err := Verify(filename, sum); err != nil || got != sum {
@@ -54,10 +58,10 @@ func TestDownloadAndVerify(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := Download(ctx, server.Client(), root, source, sum); err == nil {
+	if _, err := Download(ctx, server.Client(), root, source, sum, nil); err == nil {
 		t.Fatal("ignored cancellation")
 	}
-	if _, err := Download(context.Background(), server.Client(), root, Source{URL: server.URL, Name: "../escape"}, sum); err == nil {
+	if _, err := Download(context.Background(), server.Client(), root, Source{URL: server.URL, Name: "../escape"}, sum, nil); err == nil {
 		t.Fatal("accepted cache traversal")
 	}
 }

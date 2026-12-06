@@ -218,7 +218,16 @@ func downloadModel(ctx context.Context, runtime *llama.Llama, specification mode
 	if source.Name != specification.name && filepath.Base(source.Name) != specification.name {
 		return "", fmt.Errorf("download %s: resolved cache path %q does not match", specification.name, source.Name)
 	}
-	checksum, err := modelcache.Download(ctx, nil, runtime.Store.Path(), source, specification.sha256)
+	lastPercentage := -1
+	checksum, err := modelcache.Download(ctx, nil, runtime.Store.Path(), source, specification.sha256, func(downloaded, total int64) {
+		if total > 0 {
+			percentage := int(downloaded * 100 / total)
+			if percentage > lastPercentage {
+				lastPercentage = percentage
+				log.Printf("startup: download %s: %d%%", specification.name, percentage)
+			}
+		}
+	})
 	if err != nil {
 		return "", fmt.Errorf("download %s: %w", specification.name, err)
 	}

@@ -98,7 +98,25 @@ func Verify(filename, expected string) (string, error) {
 	return actual, nil
 }
 
-func Download(ctx context.Context, client *http.Client, root string, source Source, expected string) (string, error) {
+type Progress func(downloaded, total int64)
+
+type progressReader struct {
+	reader     io.Reader
+	downloaded int64
+	total      int64
+	progress   Progress
+}
+
+func (r *progressReader) Read(buffer []byte) (int, error) {
+	n, err := r.reader.Read(buffer)
+	r.downloaded += int64(n)
+	if n > 0 && r.progress != nil {
+		r.progress(r.downloaded, r.total)
+	}
+	return n, err
+}
+
+func Download(ctx context.Context, client *http.Client, root string, source Source, expected string, progress Progress) (string, error) {
 	if client == nil {
 		client = http.DefaultClient
 	}
@@ -127,7 +145,8 @@ func Download(ctx context.Context, client *http.Client, root string, source Sour
 	}
 	tmp := file.Name()
 	defer os.Remove(tmp)
-	_, copyErr := io.Copy(file, resp.Body)
+	reader := &progressReader{reader: resp.Body, total: resp.ContentLength, progress: progress}
+	_, copyErr := io.Copy(file, reader)
 	closeErr := file.Close()
 	if copyErr != nil {
 		return "", copyErr
