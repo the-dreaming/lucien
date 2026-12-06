@@ -1,0 +1,162 @@
+[
+  {
+    "input": "",
+    "content": ""
+  },
+  {
+    "input": "  Answer.\n",
+    "content": "  Answer.\n"
+  },
+  {
+    "input": "hidden\u003c/think\u003e Answer",
+    "content": "hidden\u003c/think\u003e Answer"
+  },
+  {
+    "input": "\u003ccustom\u003ehidden\u003c/custom\u003e",
+    "content": "\u003ccustom\u003ehidden\u003c/custom\u003e"
+  },
+  {
+    "input": "\u003cthink\u003eouter\u003creasoning\u003einner\u003c/reasoning\u003e\u003c/think\u003e Answer",
+    "content": "Answer"
+  },
+  {
+    "input": "\u003cthink\u003ehidden\u003c/think\u003e Answer",
+    "content": "Answer"
+  },
+  {
+    "input": "\u003cthink\u003efirst\nsecond\u003c/think\u003e\nOlá! ",
+    "content": "Olá!"
+  },
+  {
+    "input": "\u003cthink\u003e\u003c/think\u003e Answer",
+    "content": "Answer"
+  },
+  {
+    "input": "\u003cthink\u003ehidden",
+    "content": "\u003cthink\u003ehidden"
+  },
+  {
+    "input": "  \u003cthink\u003ehidden\n",
+    "content": "  \u003cthink\u003ehidden\n"
+  },
+  {
+    "input": "\u003cthink\u003efirst\u003c/think\u003e A \u003cthink\u003esecond",
+    "content": "A \u003cthink\u003esecond"
+  },
+  {
+    "input": "\u003cthink\u003efirst\u003c/think\u003e A \u003cthink\u003esecond\u003c/think\u003e B",
+    "content": "A  B"
+  },
+  {
+    "input": "\u003creasoning\u003ehidden\u003c/reasoning\u003e Answer",
+    "content": "Answer"
+  },
+  {
+    "input": "\u003creasoning\u003efirst\nsecond\u003c/reasoning\u003e\nOlá! ",
+    "content": "Olá!"
+  },
+  {
+    "input": "\u003creasoning\u003e\u003c/reasoning\u003e Answer",
+    "content": "Answer"
+  },
+  {
+    "input": "\u003creasoning\u003ehidden",
+    "content": "\u003creasoning\u003ehidden"
+  },
+  {
+    "input": "  \u003creasoning\u003ehidden\n",
+    "content": "  \u003creasoning\u003ehidden\n"
+  },
+  {
+    "input": "\u003creasoning\u003efirst\u003c/reasoning\u003e A \u003creasoning\u003esecond",
+    "content": "A \u003creasoning\u003esecond"
+  },
+  {
+    "input": "\u003creasoning\u003efirst\u003c/reasoning\u003e A \u003creasoning\u003esecond\u003c/reasoning\u003e B",
+    "content": "A  B"
+  },
+  {
+    "input": "\u003cscratchpad\u003ehidden\u003c/scratchpad\u003e Answer",
+    "content": "Answer"
+  },
+  {
+    "input": "\u003cscratchpad\u003efirst\nsecond\u003c/scratchpad\u003e\nOlá! ",
+    "content": "Olá!"
+  },
+  {
+    "input": "\u003cscratchpad\u003e\u003c/scratchpad\u003e Answer",
+    "content": "Answer"
+  },
+  {
+    "input": "\u003cscratchpad\u003ehidden",
+    "content": "\u003cscratchpad\u003ehidden"
+  },
+  {
+    "input": "  \u003cscratchpad\u003ehidden\n",
+    "content": "  \u003cscratchpad\u003ehidden\n"
+  },
+  {
+    "input": "\u003cscratchpad\u003efirst\u003c/scratchpad\u003e A \u003cscratchpad\u003esecond",
+    "content": "A \u003cscratchpad\u003esecond"
+  },
+  {
+    "input": "\u003cscratchpad\u003efirst\u003c/scratchpad\u003e A \u003cscratchpad\u003esecond\u003c/scratchpad\u003e B",
+    "content": "A  B"
+  },
+  {
+    "input": "\u003cthought\u003ehidden\u003c/thought\u003e Answer",
+    "content": "Answer"
+  },
+  {
+    "input": "\u003cthought\u003efirst\nsecond\u003c/thought\u003e\nOlá! ",
+    "content": "Olá!"
+  },
+  {
+    "input": "\u003cthought\u003e\u003c/thought\u003e Answer",
+    "content": "Answer"
+  },
+  {
+    "input": "\u003cthought\u003ehidden",
+    "content": "\u003cthought\u003ehidden"
+  },
+  {
+    "input": "  \u003cthought\u003ehidden\n",
+    "content": "  \u003cthought\u003ehidden\n"
+  },
+  {
+    "input": "\u003cthought\u003efirst\u003c/thought\u003e A \u003cthought\u003esecond",
+    "content": "A \u003cthought\u003esecond"
+  },
+  {
+    "input": "\u003cthought\u003efirst\u003c/thought\u003e A \u003cthought\u003esecond\u003c/thought\u003e B",
+    "content": "A  B"
+  },
+  {
+    "input": "\u003cinternal\u003ehidden\u003c/internal\u003e Answer",
+    "content": "Answer"
+  },
+  {
+    "input": "\u003cinternal\u003efirst\nsecond\u003c/internal\u003e\nOlá! ",
+    "content": "Olá!"
+  },
+  {
+    "input": "\u003cinternal\u003e\u003c/internal\u003e Answer",
+    "content": "Answer"
+  },
+  {
+    "input": "\u003cinternal\u003ehidden",
+    "content": "\u003cinternal\u003ehidden"
+  },
+  {
+    "input": "  \u003cinternal\u003ehidden\n",
+    "content": "  \u003cinternal\u003ehidden\n"
+  },
+  {
+    "input": "\u003cinternal\u003efirst\u003c/internal\u003e A \u003cinternal\u003esecond",
+    "content": "A \u003cinternal\u003esecond"
+  },
+  {
+    "input": "\u003cinternal\u003efirst\u003c/internal\u003e A \u003cinternal\u003esecond\u003c/internal\u003e B",
+    "content": "A  B"
+  }
+]

@@ -1,29 +1,32 @@
 package model
 
 import (
+	"encoding/json"
+	"os"
 	"testing"
 
-	llama "github.com/the-dreaming/go-llama/pkg/llamacpp"
 	"github.com/the-dreaming/lucien/internal/reasoning"
 )
 
-func TestReasoningContentMatchesPreviousParser(t *testing.T) {
-	inputs := []string{"", "  Answer.\n", "hidden</think> Answer", "<custom>hidden</custom>", "<think>outer<reasoning>inner</reasoning></think> Answer"}
-	for _, tag := range []string{"think", "reasoning", "scratchpad", "thought", "internal"} {
-		open, close := "<"+tag+">", "</"+tag+">"
-		inputs = append(inputs,
-			open+"hidden"+close+" Answer",
-			open+"first\nsecond"+close+"\nOlá! ",
-			open+close+" Answer",
-			open+"hidden",
-			"  "+open+"hidden\n",
-			open+"first"+close+" A "+open+"second",
-			open+"first"+close+" A "+open+"second"+close+" B",
-		)
+func TestReasoningContentMatchesReferenceContract(t *testing.T) {
+	// Captured from origin/v0.4.x (05bc148) using go-llama v0.1.0.
+	data, err := os.ReadFile("testdata/reasoning-v04.json")
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, input := range inputs {
-		if got, want := reasoning.Content(input), llama.ParseReasoning(input).Content; got != want {
-			t.Errorf("input=%q: Content=%q, previous parser=%q", input, got, want)
+	var fixtures []struct {
+		Input   string `json:"input"`
+		Content string `json:"content"`
+	}
+	if err := json.Unmarshal(data, &fixtures); err != nil {
+		t.Fatal(err)
+	}
+	if len(fixtures) != 40 {
+		t.Fatalf("expected 40 reference cases, got %d", len(fixtures))
+	}
+	for _, fixture := range fixtures {
+		if got := reasoning.Content(fixture.Input); got != fixture.Content {
+			t.Errorf("input=%q: Content=%q, v0.4.x=%q", fixture.Input, got, fixture.Content)
 		}
 	}
 }
