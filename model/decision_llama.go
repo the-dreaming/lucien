@@ -46,15 +46,14 @@ func NewLayaDeciderWithConfig(ctx context.Context, directory string, cfg config.
 	if err != nil {
 		return nil, err
 	}
-	layers := cfg.GPULayers
-	if cfg.AdaptiveResources && (layers == nil || *layers < 0) {
-		n := resources.ConservativeGPULayers
-		layers = &n
-	}
-	if _, err := prepareNativeModel(ctx, runtime, modelSpecification{name: name, url: cfg.URI, sha256: cfg.SHA256, gpuLayers: layers, adaptive: cfg.AdaptiveResources, threads: cfg.Threads}); err != nil {
+	specification := modelSpecification{name: name, url: cfg.URI, sha256: cfg.SHA256, gpuLayers: cfg.GPULayers, adaptive: cfg.AdaptiveResources, threads: cfg.Threads, newProfile: func(ctx context.Context) generationLayerPolicy {
+		return newRuntimeGPUProfile(ctx, runtime, cfg.GPULayers)
+	}}
+	if _, err := prepareNativeModel(ctx, runtime, &specification); err != nil {
 		runtime.Close()
 		return nil, err
 	}
+	layers := specification.gpuLayers
 	contextSize := cfg.ContextSize
 	if contextSize == 0 {
 		contextSize = 512

@@ -255,9 +255,7 @@ func (r *Runtime) GPUInfo(ctx context.Context) GPUInformation {
 		if result.Backend == "" {
 			result.Backend = backend
 		}
-		if result.Backend == backend {
-			result.Devices = append(result.Devices, GPUDevice{Name: llama.GGMLBackendDeviceDescription(device)})
-		}
+		result.Devices = append(result.Devices, GPUDevice{Name: llama.GGMLBackendDeviceDescription(device)})
 	}
 	return result
 }

@@ -50,6 +50,10 @@ type Llama struct {
 	embedLayers       *int32
 	embedGPUProfile   generationLayerPolicy
 	embedAdaptive     bool
+	chatLoadPending   bool
+	embedLoadPending  bool
+	sharedLayers      *int32
+	sharedLoadPending bool
 }
 
 var _ Embedder = (*Llama)(nil)
@@ -102,12 +106,17 @@ func NewGenerationLlamaWithConfig(ctx context.Context, directory string, config 
 }
 
 type modelSpecification struct {
-	name      string
-	url       string
-	sha256    string
-	gpuLayers *int32
-	adaptive  bool
-	threads   int32
+	embedding              bool
+	name                   string
+	url                    string
+	sha256                 string
+	gpuLayers              *int32
+	adaptive               bool
+	threads                int32
+	profile                generationLayerPolicy
+	newProfile             func(context.Context) generationLayerPolicy
+	sharedPreviouslyLoaded bool
+	previousSharedLayers   *int32
 }
 
 func newLlama(ctx context.Context, directory string, embedConfig *appconfig.EmbeddingConfig, generation *appconfig.GenerationConfig) (*Llama, error) {
@@ -131,11 +140,9 @@ func newLlama(ctx context.Context, directory string, embedConfig *appconfig.Embe
 			threads := embedConfig.Threads
 			engine.embedThreads = &threads
 		}
-		if embedConfig.AdaptiveResources && (engine.embedLayers == nil || *engine.embedLayers < 0) {
-			layers := resources.ConservativeGPULayers
-			engine.embedLayers = &layers
-		}
-		specifications = append(specifications, modelSpecification{name: engine.embedName, url: embedConfig.URI, sha256: embedConfig.SHA256, gpuLayers: engine.embedLayers, adaptive: embedConfig.AdaptiveResources, threads: embedConfig.Threads})
+		specifications = append(specifications, modelSpecification{embedding: true, name: engine.embedName, url: embedConfig.URI, sha256: embedConfig.SHA256, gpuLayers: engine.embedLayers, adaptive: embedConfig.AdaptiveResources, threads: embedConfig.Threads, newProfile: func(ctx context.Context) generationLayerPolicy {
+			return engine.newGPUProfile(ctx, embedConfig.GPULayers)
+		}})
 	}
 	if generation != nil {
 		source, err := modelcache.Resolve(generation.URI)
@@ -150,31 +157,69 @@ func newLlama(ctx context.Context, directory string, embedConfig *appconfig.Embe
 		}
 		engine.chatMicroBatch = generation.MicroBatchSize
 		engine.chatLayers = generation.GPULayers
-		if generation.AdaptiveResources && (generation.GPULayers == nil || *generation.GPULayers < 0) {
-			layers := resources.ConservativeGPULayers
-			engine.chatLayers = &layers
+		if generation.AdaptiveResources {
+			engine.adaptiveResources = true
 		}
 		specifications = append(specifications, modelSpecification{
-			name: engine.chatName, url: generation.URI, sha256: generation.SHA256, gpuLayers: engine.chatLayers, adaptive: generation.AdaptiveResources, threads: generation.Threads,
+			name: engine.chatName, url: generation.URI, sha256: generation.SHA256, gpuLayers: engine.chatLayers, adaptive: generation.AdaptiveResources, threads: generation.Threads, newProfile: func(ctx context.Context) generationLayerPolicy {
+				return engine.newGPUProfile(ctx, generation.GPULayers)
+			},
 		})
 	}
-	for _, specification := range specifications {
-		actualSHA256, err := prepareNativeModel(ctx, runtime, specification)
-		if err != nil {
-			engine.Close()
-			return nil, err
-		}
-		if specification.name == engine.embedName {
-			engine.embedSHA256 = actualSHA256
-		} else {
-			engine.chatSHA256 = actualSHA256
-		}
-	}
-	if embedConfig != nil && embedConfig.AdaptiveResources {
-		engine.embedGPUProfile = engine.newGPUProfile(ctx, embedConfig.GPULayers)
+	if err := engine.loadSpecifications(ctx, runtime, specifications, prepareNativeModel); err != nil {
+		engine.Close()
+		return nil, err
 	}
 	log.Println("startup: models loaded")
 	return engine, nil
+}
+
+func (engine *Llama) loadSpecifications(ctx context.Context, runtime modelLoadRuntime, specifications []modelSpecification, prepare func(context.Context, modelLoadRuntime, *modelSpecification) (string, error)) error {
+	if engine.sharedModel() && len(specifications) == 2 {
+		first, err := modelcache.Resolve(specifications[0].url)
+		if err != nil {
+			return err
+		}
+		second, err := modelcache.Resolve(specifications[1].url)
+		if err != nil {
+			return err
+		}
+		a, b := specifications[0].sha256, specifications[1].sha256
+		if first.URL != second.URL || (a != "" && b != "" && !strings.EqualFold(a, b)) {
+			return fmt.Errorf("embedding and generation model cache name %q refers to different sources or checksums", engine.chatName)
+		}
+		if a == "" {
+			specifications[0].sha256 = b
+		} else if b == "" {
+			specifications[1].sha256 = a
+		}
+	}
+	for i := range specifications {
+		specification := &specifications[i]
+		if engine.sharedModel() && i > 0 {
+			specification.sharedPreviouslyLoaded = true
+			specification.previousSharedLayers = engine.sharedLayers
+		}
+		checksum, err := prepare(ctx, runtime, specification)
+		if err != nil {
+			return err
+		}
+		if specification.embedding {
+			engine.embedSHA256 = checksum
+			engine.embedLayers, engine.embedGPUProfile = specification.gpuLayers, specification.profile
+		} else {
+			engine.chatSHA256 = checksum
+			engine.chatLayers, engine.gpuProfile = specification.gpuLayers, specification.profile
+		}
+		if engine.sharedModel() {
+			engine.sharedLayers = specification.gpuLayers
+		}
+	}
+	return nil
+}
+
+func (engine *Llama) sharedModel() bool {
+	return engine.chatName != "" && engine.chatName == engine.embedName
 }
 
 func (engine *Llama) Embed(ctx context.Context, texts []string) (_ [][]float32, err error) {
@@ -204,12 +249,22 @@ func (engine *Llama) Embed(ctx context.Context, texts []string) (_ [][]float32, 
 		}
 		defer release()
 		threads = &budget.Threads
-		if engine.embedGPUProfile != nil {
-			if err := engine.adjustModelLayers(ctx, engine.embedName, &engine.embedLayers, engine.embedGPUProfile); err != nil {
+		if engine.embedGPUProfile != nil && !engine.sharedModel() {
+			if err := engine.adjustModelLayers(resources.WithGPUObservation(ctx, observation.id, "embedding", engine.embedName), observation.id, "embedding", engine.embedName, &engine.embedLayers, &engine.embedLoadPending, engine.embedGPUProfile); err != nil {
+				return nil, err
+			}
+		}
+		if engine.sharedModel() {
+			if err := engine.selectSharedLayers(resources.WithGPUObservation(ctx, observation.id, "embedding", engine.embedName), engine.runtime, observation.id, "embedding", &engine.embedLayers, engine.embedGPUProfile); err != nil {
 				return nil, err
 			}
 		}
 		logResourceBudget(observation.id, "embedding", engine.embedName, budget, ceiling, engine.embedLayers, true)
+	}
+	if engine.sharedModel() && !engine.embedAdaptive {
+		if err := engine.selectSharedLayers(resources.WithGPUObservation(ctx, observation.id, "embedding", engine.embedName), engine.runtime, observation.id, "embedding", &engine.embedLayers, engine.embedGPUProfile); err != nil {
+			return nil, err
+		}
 	}
 	inputs := make([]string, len(texts))
 	for index := range texts {
@@ -293,22 +348,32 @@ func (engine *Llama) EnableAdaptiveGeneration(ctx context.Context, configuredLay
 	}
 	defer engine.endOperation()
 	engine.adaptiveResources = true
-	engine.gpuProfile = engine.newGPUProfile(ctx, configuredLayers)
+	if engine.gpuProfile == nil {
+		engine.gpuProfile = engine.newGPUProfile(ctx, configuredLayers)
+	}
 }
 
 func (engine *Llama) newGPUProfile(ctx context.Context, configuredLayers *int32) generationLayerPolicy {
 	if configuredLayers != nil && *configuredLayers == 0 {
 		return nil
 	}
-	info := engine.runtime.GPUInfo(ctx)
-	if len(info.Devices) == 0 {
+	return newRuntimeGPUProfile(ctx, engine.runtime, configuredLayers)
+}
+
+func newRuntimeGPUProfile(ctx context.Context, runtime *native.Runtime, configuredLayers *int32) generationLayerPolicy {
+	if configuredLayers != nil && *configuredLayers == 0 {
 		return nil
 	}
+	info := runtime.GPUInfo(ctx)
 	layers := int32(-1)
 	if configuredLayers != nil {
 		layers = *configuredLayers
 	}
-	return resources.NewGPUProfile(info.Backend, len(info.Devices), info.Devices[0].Name, layers)
+	name := ""
+	if len(info.Devices) > 0 {
+		name = info.Devices[0].Name
+	}
+	return resources.NewGPUProfile(info.Backend, len(info.Devices), name, layers)
 }
 
 var ErrOutputBudget = errors.New("generation output exceeded token budget")
@@ -349,12 +414,22 @@ func (engine *Llama) generate(ctx context.Context, prompt string, grammar *outpu
 		}
 		defer release()
 		threads = &budget.Threads
-		if engine.gpuProfile != nil {
-			if err := engine.adjustModelLayers(ctx, engine.chatName, &engine.chatLayers, engine.gpuProfile); err != nil {
+		if engine.gpuProfile != nil && !engine.sharedModel() {
+			if err := engine.adjustModelLayers(resources.WithGPUObservation(ctx, observation.id, "generation", engine.chatName), observation.id, "generation", engine.chatName, &engine.chatLayers, &engine.chatLoadPending, engine.gpuProfile); err != nil {
+				return "", err
+			}
+		}
+		if engine.sharedModel() {
+			if err := engine.selectSharedLayers(resources.WithGPUObservation(ctx, observation.id, "generation", engine.chatName), engine.runtime, observation.id, "generation", &engine.chatLayers, engine.gpuProfile); err != nil {
 				return "", err
 			}
 		}
 		logResourceBudget(observation.id, "generation", engine.chatName, budget, ceiling, engine.chatLayers, true)
+	}
+	if engine.sharedModel() && !engine.adaptiveResources {
+		if err := engine.selectSharedLayers(resources.WithGPUObservation(ctx, observation.id, "generation", engine.chatName), engine.runtime, observation.id, "generation", &engine.chatLayers, engine.gpuProfile); err != nil {
+			return "", err
+		}
 	}
 	generatedText := ""
 	observation.startInference()
@@ -397,20 +472,67 @@ func logResourceBudget(requestID uint64, operation, name string, budget resource
 	log.Printf("event=adaptive_resource_budget request_id=%d operation=%s model=%q threads=%d threads_ceiling=%d threads_applied=%t available_memory_pct=%d gpu_layers_requested=%s slot_wait_ms=%d sampling_ms=%d", requestID, operation, name, budget.Threads, ceiling, threadsApplied, budget.AvailableMemoryPercent, gpuLayers, budget.SlotWait.Milliseconds(), budget.SamplingDuration.Milliseconds())
 }
 
-func (engine *Llama) adjustModelLayers(ctx context.Context, name string, current **int32, profile generationLayerPolicy) error {
+func (engine *Llama) adjustModelLayers(ctx context.Context, requestID uint64, operation, name string, current **int32, pending *bool, profile generationLayerPolicy) error {
+	return adjustModelLayers(ctx, engine.runtime, requestID, operation, name, current, pending, profile)
+}
+
+type selectedLayerPolicy int32
+
+func (p selectedLayerPolicy) Layers(context.Context) (int32, error) { return int32(p), nil }
+
+func (engine *Llama) selectSharedLayers(ctx context.Context, runtime offloadRuntime, requestID uint64, operation string, selected **int32, profile generationLayerPolicy) error {
+	layers := int32(-1)
+	if *selected != nil {
+		layers = **selected
+	}
+	if profile != nil {
+		var err error
+		layers, err = profile.Layers(ctx)
+		if err != nil {
+			return err
+		}
+	}
+	if err := adjustModelLayers(ctx, runtime, requestID, operation, engine.chatName, &engine.sharedLayers, &engine.sharedLoadPending, selectedLayerPolicy(layers)); err != nil {
+		return err
+	}
+	*selected = &layers
+	return nil
+}
+
+type offloadRuntime interface {
+	UnloadModel(context.Context, string) (bool, error)
+	LoadModel(context.Context, native.LoadModelRequest) (*native.Model, error)
+}
+
+func adjustModelLayers(ctx context.Context, runtime offloadRuntime, requestID uint64, operation, name string, current **int32, pending *bool, profile generationLayerPolicy) error {
 	layers, err := profile.Layers(ctx)
 	if err != nil {
 		return err
 	}
-	if (*current == nil && layers == -1) || (*current != nil && **current == layers) {
+	if !*pending && ((*current == nil && layers == -1) || (*current != nil && **current == layers)) {
 		return nil
 	}
-	_, unloadErr := engine.runtime.UnloadModel(ctx, name)
+	log.Printf("event=gpu_offload_change request_id=%d operation=%s model=%q selected_layers_requested=%d actual_layers=unknown status=requested", requestID, operation, name, layers)
+	unloaded, unloadErr := runtime.UnloadModel(ctx, name)
 	if unloadErr != nil {
+		*pending = true
+		log.Printf("event=gpu_offload_unload request_id=%d operation=%s model=%q status=failure", requestID, operation, name)
 		return fmt.Errorf("unload local model for GPU adjustment: %w", unloadErr)
 	}
+	log.Printf("event=gpu_offload_unload request_id=%d operation=%s model=%q status=success unloaded=%t selected_layers_requested=%d actual_layers=unknown", requestID, operation, name, unloaded, layers)
+	*pending = true
+	log.Printf("event=gpu_model_load request_id=%d operation=%s model=%q selected_layers_requested=%d actual_layers=unknown status=requested", requestID, operation, name, layers)
+	_, err = runtime.LoadModel(ctx, native.LoadModelRequest{Name: name, Layers: &layers})
+	status := "success"
+	if err != nil {
+		status = "failure"
+	}
+	log.Printf("event=gpu_model_load request_id=%d operation=%s model=%q selected_layers_requested=%d actual_layers=unknown status=%s", requestID, operation, name, layers, status)
+	if err != nil {
+		return fmt.Errorf("load local model for GPU adjustment: %w", err)
+	}
 	*current = &layers
-	log.Printf("local model %s: changing GPU offload gpu_layers=%d", name, layers)
+	*pending = false
 	return nil
 }
 
