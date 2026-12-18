@@ -58,9 +58,13 @@ func (t cudaTelemetry) readDiagnostic(ctx context.Context) telemetryResult {
 	return telemetryResult{sample, "success", reason}
 }
 func detectGPUTelemetry(backend string, deviceCount int, deviceName string) gpuTelemetry {
+	return detectGPUTelemetryForOS(backend, deviceCount, deviceName, runtime.GOOS)
+}
+
+func detectGPUTelemetryForOS(backend string, deviceCount int, deviceName, goos string) gpuTelemetry {
 	switch {
-	case backend == "Metal" && runtime.GOOS == "darwin" && deviceCount == 1:
-		return metalTelemetry{}
+	case (strings.EqualFold(backend, "Metal") || strings.EqualFold(backend, "MTL")) && goos == "darwin" && deviceCount == 1:
+		return metalTelemetry{executable: "/usr/sbin/ioreg"}
 	case backend == "CUDA" && deviceCount == 1:
 		executable, err := exec.LookPath("nvidia-smi")
 		if err == nil {
@@ -85,11 +89,11 @@ func (t unavailableTelemetry) readDiagnostic(context.Context) telemetryResult {
 
 var metalUtilization = regexp.MustCompile(`"Device Utilization %"\s*=\s*([0-9]+)[,} ]`)
 
-type metalTelemetry struct{}
+type metalTelemetry struct{ executable string }
 
 func (t metalTelemetry) Read(ctx context.Context) gpuSample { return t.readDiagnostic(ctx).sample }
-func (metalTelemetry) readDiagnostic(ctx context.Context) telemetryResult {
-	output, status, reason := gpuCommand(ctx, "/usr/sbin/ioreg", "-r", "-c", "IOAccelerator", "-d", "1")
+func (t metalTelemetry) readDiagnostic(ctx context.Context) telemetryResult {
+	output, status, reason := gpuCommand(ctx, t.executable, "-r", "-c", "IOAccelerator", "-d", "1")
 	if status != "success" {
 		return telemetryResult{unknownGPU, status, reason}
 	}
