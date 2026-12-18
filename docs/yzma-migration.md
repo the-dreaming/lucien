@@ -35,7 +35,7 @@ Local execution: macOS arm64, Go 1.27.4. Native libraries were built using `scri
 - Linux amd64/arm64 and Windows amd64 test binaries cross-compiled without cgo. This is **not** native execution validation on those platforms.
 - Native source build and installation passed on macOS. Relative runtime library paths were verified by loading the installed shared libraries without `DYLD_LIBRARY_PATH`.
 
-The CI workflow covers unit tests/build/vet on Linux, macOS and Windows, plus shared-library compilation/initialization and race tests on Linux/macOS. Those remote jobs have not been executed as part of the local migration; no push was made. Large-model tests remain opt-in.
+The CI workflow runs unit tests on Ubuntu x64, plus pinned shared-library compilation for native initialization and race tests on Ubuntu x64. The updated hosted jobs have not been verified as part of this local change. Large-model tests remain opt-in.
 
 A single-pass `/usr/bin/time -l` observation compared precompiled test binaries (excluding Go compilation), using the same default model cache, CPU-only model layers, and one inference thread:
 
