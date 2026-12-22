@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/hybridgroup/yzma/pkg/llama"
+	"github.com/the-dreaming/yzma/pkg/llama"
 )
 
 type LoadModelRequest struct {

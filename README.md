@@ -6,14 +6,14 @@ A Go library for generation using llama.cpp or the Codex and Claude Code CLIs, l
 
 ## Build
 
-Requires Go 1.26+. Lucien uses yzma v1.34.0 to call llama.cpp without cgo. Go compilation and the default unit tests do not require a C compiler or installed native libraries:
+Requires Go 1.26+. Lucien uses the `the-dreaming/yzma` fork v1.34.1 to call llama.cpp without cgo in the default dynamic build. Go compilation and the default unit tests do not require a C compiler or installed native libraries:
 
 ```sh
 CGO_ENABLED=0 go build ./...
 CGO_ENABLED=0 go test ./...
 ```
 
-Local inference still requires compatible llama.cpp shared libraries **at runtime**. The supported version is **b12910**, commit `6d0716cff4966cb587c758b1c1baec13ee950fcd`. Set `LUCIEN_LLAMA_LIB` to their directory before creating a local engine. No libraries are downloaded automatically; the Codex and Claude CLI adapters do not need them.
+By default, local inference requires compatible llama.cpp shared libraries **at runtime**. The supported version is **b12910**, commit `6d0716cff4966cb587c758b1c1baec13ee950fcd`. Set `LUCIEN_LLAMA_LIB` to their directory before creating a local engine. No libraries are downloaded automatically; the Codex and Claude CLI adapters do not need them.
 
 To build the pinned native libraries, install Git, CMake, and a C/C++ compiler, then run:
 
@@ -25,6 +25,22 @@ To build the pinned native libraries, install Git, CMake, and a C/C++ compiler, 
 `LUCIEN_LLAMA_BUILD_DIR` selects the checkout; `LUCIEN_PORTABLE=1` disables machine-specific CPU optimizations, and `BUILD_JOBS` limits build parallelism (default 2). `LUCIEN_CMAKE_ARGS` accepts whitespace-separated additional CMake flags, such as `-DGGML_CUDA=ON`; extra accelerator toolchains may be required. Alternatively, supply trusted prebuilt shared libraries for the same llama.cpp version, platform and accelerator. Distribute the entire required library set together, not only `libllama`; preserve relative library dependencies. Do not mix versions or change the library directory after initialization.
 
 On Linux, the FFI layer also requires the system `libffi` runtime (for example, `libffi8` on Ubuntu), including when running tests; macOS and Windows use the FFI package's embedded library by default. The source-build script is for macOS and Linux. Windows applications may use compatible prebuilt DLLs or build the pinned source with CMake; native Windows execution is not yet validated. Each runtime serializes operations and releases its models/contexts on `Close`, which waits for in-flight operations and is idempotent. The process-global backend stays loaded so closing one runtime cannot invalidate another. Cancellation is checked between native calls and does not interrupt an encode/decode already in progress.
+
+### Optional static build (macOS ARM64)
+
+The `lucien_static` build tag opts into linked llama.cpp and ignores `LUCIEN_LLAMA_LIB`. It requires macOS ARM64 (not iOS), CGO, external linking, and the `ffi_static` tag. Unsupported combinations fail at build time; there is no dynamic fallback. System frameworks and system libraries remain dynamically linked. Initialization is process-global and errors remain cached as in dynamic mode. Do not independently call yzma's global load/init/close APIs concurrently with Lucien or while its engines are active.
+
+Lucien uses the published forks `github.com/the-dreaming/yzma v1.34.1` and `github.com/the-dreaming/ffi v0.8.1`, which add static loading while preserving dynamic builds. No local clones or module replacements are required. Install CMake, Xcode command line tools, and a compatible ARM64 static libffi archive. Prepare a clean llama.cpp checkout at b12910 / `6d0716cff4966cb587c758b1c1baec13ee950fcd`, then:
+
+```sh
+LLAMA_SOURCE=/path/to/llama.cpp \
+LIBFFI_A=/path/to/libffi.a STATIC_BUILD_DIR=/path/to/separate-build-dir \
+OUTPUT=/path/to/lucien ./scripts/build-static.sh
+```
+
+The script compiles static archives with Metal embedded and dynamic backends disabled, force-loads and exports the llama/ggml and libffi symbols, and builds with the dependencies pinned in `go.mod`. It leaves the native build directory and executable for reuse; it does not modify the source checkout or `go.mod`. Use a clean build directory dedicated to this configuration to avoid stale CMake settings or installed archives. Archive paths cannot contain spaces or commas. `BUILD_JOBS` defaults to 2. Check the resulting binary with `otool -L` and `DYLD_PRINT_LIBRARIES=1`, including a real inference run; symbol lookup can otherwise resolve a shared library already in the process.
+
+Consumers building their own application inherit these module dependencies from Lucien; no replacements are needed. Build the same native archives and pass `-tags lucien_static,ffi_static -ldflags=-linkmode=external` with `CGO_ENABLED=1`. Set `CGO_LDFLAGS` to `-Wl,-export_dynamic`, `-Wl,-force_load,<archive>` for each of `libllama.a`, `libggml.a`, `libggml-base.a`, `libggml-cpu.a`, `libggml-blas.a`, `libggml-metal.a` and libffi, followed by `-lc++ -framework Accelerate -framework Metal -framework Foundation -framework CoreGraphics`. See the forks' static-linking READMEs for their requirements.
 
 ## Versioning
 

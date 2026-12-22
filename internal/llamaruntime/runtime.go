@@ -3,11 +3,8 @@ package llamaruntime
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sync"
-
-	"github.com/hybridgroup/yzma/pkg/llama"
 )
 
 const LibraryDirectoryEnv = "LUCIEN_LLAMA_LIB"
@@ -17,19 +14,24 @@ type backendInitializer struct {
 	path       string
 	err        error
 	started    bool
+	static     bool
 	load       func(string) error
 	initialize func() error
 }
 
 func (b *backendInitializer) initializeAt(path string) error {
-	if path == "" {
-		return fmt.Errorf("%s must point to the llama.cpp shared library directory", LibraryDirectoryEnv)
+	absolute := ""
+	if !b.static {
+		if path == "" {
+			return fmt.Errorf("%s must point to the llama.cpp shared library directory", LibraryDirectoryEnv)
+		}
+		var err error
+		absolute, err = filepath.Abs(path)
+		if err != nil {
+			return err
+		}
+		absolute = filepath.Clean(absolute)
 	}
-	absolute, err := filepath.Abs(path)
-	if err != nil {
-		return err
-	}
-	absolute = filepath.Clean(absolute)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.started {
@@ -50,10 +52,8 @@ func (b *backendInitializer) initializeAt(path string) error {
 	return nil
 }
 
-var processBackend = backendInitializer{load: llama.Load, initialize: llama.Init}
-
 // Initialize loads the pinned llama.cpp ABI once for the lifetime of the process.
 // The backend remains loaded so one engine cannot invalidate another engine's models.
 func Initialize() error {
-	return processBackend.initializeAt(os.Getenv(LibraryDirectoryEnv))
+	return initializeProcessBackend()
 }

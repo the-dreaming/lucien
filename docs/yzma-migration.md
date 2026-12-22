@@ -2,7 +2,7 @@
 
 ## Reference and scope
 
-The behavioral reference is `origin/v0.4.x`, commit `05bc148`. Public `model.Generator`, `model.Embedder`, and `model.Decider` contracts and their configuration remain unchanged. The implementation now uses **yzma v1.34.0** and **llama.cpp b12910**, source commit `6d0716cff4966cb587c758b1c1baec13ee950fcd`.
+The behavioral reference is `origin/v0.4.x`, commit `05bc148`. Public `model.Generator`, `model.Embedder`, and `model.Decider` contracts and their configuration remain unchanged. The migration used **yzma v1.34.0** and **llama.cpp b12910**, source commit `6d0716cff4966cb587c758b1c1baec13ee950fcd`. Lucien now uses the published forks `the-dreaming/yzma v1.34.1` and `the-dreaming/ffi v0.8.1` to add optional static loading with the same llama.cpp pin. The measurements below describe the original migration, not the static build.
 
 The migration was committed incrementally: backend initialization, independent cache, Laya, embeddings, generation/regex sampling, lifecycle synchronization, dependency removal, and build/test documentation. No permanent legacy backend is retained.
 
@@ -15,7 +15,7 @@ The migration was committed incrementally: backend initialization, independent c
 - `model/output_grammar.go`: Lucien's existing byte-wise regex matcher, including position-aware assertions. It stops at the first complete token-boundary match, not native GBNF's eventual EOG. Regexes accepting an empty output return it without sampling.
 - `internal/reasoning`: preserves the old output-cleanup contract, including incomplete reasoning blocks. Forty reference cases were captured from the previous parser in `model/testdata/reasoning-v04.json` so tests no longer import go-llama.
 
-Backend initialization is serialized and process-global. Set `LUCIEN_LLAMA_LIB` before creating any local engine; the first successful/attempted native load fixes the library path for that process. The backend stays loaded until process exit, so closing one engine does not invalidate another. Initialization errors after a load attempt are retained; correct the installation and restart the process.
+Backend initialization is serialized and process-global. In the default dynamic build, set `LUCIEN_LLAMA_LIB` before creating any local engine; the first successful/attempted native load fixes the library path for that process. The optional static build ignores this variable; see the README for its separate requirements. The backend stays loaded until process exit, so closing one engine does not invalidate another. Initialization errors after a load attempt are retained; correct the installation and restart the process.
 
 Each local runtime serializes its operations, creates and frees inference contexts per operation, and retains loaded models until unloading or `Close`. This follows the previous context lifecycle rather than introducing a new context cache. `Close` waits for in-flight operations, is idempotent, and rejects new work. Waiting for an inference slot is context-cancellable. CPU/GPU threads and offload policies remain configured through existing public configuration; GPU backend names retain the case expected by telemetry (`Metal`, `CUDA`).
 

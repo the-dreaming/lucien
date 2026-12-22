@@ -4,7 +4,7 @@ import (
 	"errors"
 	"math"
 
-	"github.com/hybridgroup/yzma/pkg/llama"
+	"github.com/the-dreaming/yzma/pkg/llama"
 )
 
 type PoolingType int32

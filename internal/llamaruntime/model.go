@@ -6,7 +6,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/hybridgroup/yzma/pkg/llama"
+	"github.com/the-dreaming/yzma/pkg/llama"
 )
 
 type Token = llama.Token
